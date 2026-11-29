@@ -1,0 +1,44 @@
+{
+  "name": "inkpulse",
+  "version": "1.0.0",
+  "description": "InkPulse — On-demand BYOK AI rewrite & translate copilot for macOS WPS (Writer / PPT / PDF). Zero runtime dependencies, live Diff, native WKWebView popup, launchd socket activation.",
+  "type": "commonjs",
+  "license": "MIT",
+  "author": "hechaofeng-cell",
+  "os": [
+    "darwin"
+  ],
+  "keywords": [
+    "inkpulse",
+    "wps",
+    "wps-addon",
+    "macos",
+    "byok",
+    "ai",
+    "llm",
+    "openai-compatible",
+    "rewriter",
+    "translator",
+    "ppt",
+    "pdf",
+    "launchd",
+    "wkwebview"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/hechaofeng-cell/InkPulse.git"
+  },
+  "homepage": "https://github.com/hechaofeng-cell/InkPulse#readme",
+  "bugs": {
+    "url": "https://github.com/hechaofeng-cell/InkPulse/issues"
+  },
+  "scripts": {
+    "start": "node server/index.js",
+    "test": "node tests/run-tests.js",
+    "install-mac": "bash scripts/install-mac.sh",
+    "uninstall-mac": "bash scripts/uninstall-mac.sh"
+  },
+  "engines": {
+    "node": ">=18.0.0"
+  }
+}

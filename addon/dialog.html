@@ -1,0 +1,120 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>AI 改写与翻译确认</title>
+  <link rel="stylesheet" href="css/app.css" />
+  <script src="js/util.js"></script>
+  <script src="js/prompts.js"></script>
+  <script src="js/diff.js"></script>
+  <script src="js/wps-bridge.js"></script>
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Top Bar -->
+    <header class="topbar">
+      <div class="topbar-left">
+        <h1 id="appTitle" class="app-title">AI 改写确认</h1>
+        <span id="sourceBadge" class="badge badge-info">准备中…</span>
+      </div>
+      <div class="topbar-right">
+        <div class="segmented" role="tablist" aria-label="视图切换">
+          <button id="tabDiff" class="active" data-view="diff" type="button">差异对比</button>
+          <button id="tabSplit" data-view="split" type="button">左右对照</button>
+          <button id="tabEdit" data-view="edit" type="button">直接编辑</button>
+        </div>
+        <button id="btnOpenSettings" class="btn btn-sm btn-icon" type="button" title="自定义 URL 与 API Key">⚙ 设置</button>
+      </div>
+    </header>
+
+    <!-- Mode & Custom Prompt Bar -->
+    <section class="controls-strip">
+      <div id="presetRow" class="preset-row"></div>
+      <div class="custom-row">
+        <input
+          id="customInstructionInput"
+          class="input"
+          type="text"
+          placeholder="输入自定义修改或翻译要求（如：译为日文、语气更委婉、改成 PPT 要点…），回车立即生成"
+        />
+        <button id="btnRunCustom" class="btn btn-primary btn-sm" type="button">按要求生成</button>
+      </div>
+    </section>
+
+    <!-- Main Comparison Workspace -->
+    <main class="main-body">
+      <div id="alertBox" class="alert hidden">
+        <span id="alertMessage"></span>
+        <button id="btnAlertSettings" class="btn btn-sm hidden" type="button">去配置 URL / Key</button>
+      </div>
+
+      <!-- Editable source input shown in quick-popup mode when clipboard/selection was empty -->
+      <div id="quickSourceBox" class="quick-source-box hidden">
+        <div style="display: flex; align-items: center; justify-content: space-between; gap: 8px;">
+          <span style="font-size: 12px; font-weight: 600; color: var(--text-secondary);">粘贴或输入待处理文本（如从 WPS PDF 复制的段落）</span>
+          <button id="btnRunSourceText" class="btn btn-primary btn-sm" type="button">开始处理</button>
+        </div>
+        <textarea id="quickSourceInput" class="textarea" placeholder="按 ⌘+V 粘贴需要翻译或润色的文本，然后点击「开始处理」…"></textarea>
+      </div>
+
+      <div class="preview-card">
+        <div class="preview-header">
+          <div class="diff-stats">
+            <span id="viewTitle">差异对比（红色删除 / 绿色新增）</span>
+            <span id="diffSummary"></span>
+          </div>
+          <div style="display: flex; gap: 6px; align-items: center;">
+            <button id="btnCopyBilingual" class="btn btn-sm hidden" type="button" disabled>复制双语</button>
+            <button id="btnCopyResult" class="btn btn-sm" type="button" disabled>复制结果</button>
+          </div>
+        </div>
+
+        <!-- View 1: Inline Diff -->
+        <div id="viewDiff" class="preview-content">
+          <div class="empty-placeholder">正在连接大模型生成结果…</div>
+        </div>
+
+        <!-- View 2: Side by Side -->
+        <div id="viewSplit" class="split-grid hidden">
+          <div class="split-pane">
+            <div class="split-label">原文</div>
+            <div id="splitOriginal" class="split-text original"></div>
+          </div>
+          <div class="split-pane">
+            <div id="splitRevisedLabel" class="split-label">修改后</div>
+            <div id="splitRevised" class="split-text"></div>
+          </div>
+        </div>
+
+        <!-- View 3: Direct Edit -->
+        <textarea
+          id="viewEdit"
+          class="edit-textarea hidden"
+          placeholder="模型生成结果将显示在这里，你可以直接微调任意字句…"
+        ></textarea>
+      </div>
+    </main>
+
+    <!-- Footer Actions -->
+    <footer class="footer">
+      <div class="footer-left">
+        <span id="statusText" class="status-text"></span>
+        <button id="btnStop" class="btn btn-sm btn-danger-ghost hidden" type="button">停止</button>
+        <label id="trackRevisionsWrap" class="checkbox-label" title="开启后将启用 WPS 文字审阅修订痕迹写入，可在文档中二次接受或拒绝">
+          <input id="chkTrackRevisions" type="checkbox" />
+          <span>以 WPS 修订模式写入</span>
+        </label>
+      </div>
+      <div class="footer-right">
+        <button id="btnCancel" class="btn" type="button">取消 (Esc)</button>
+        <button id="btnRetry" class="btn" type="button" disabled>重新生成</button>
+        <button id="btnInsertBelow" class="btn" type="button" disabled title="保留原文，将结果作为新段落插入在下方（适合中英双语对照）">插入下方</button>
+        <button id="btnConfirm" class="btn btn-primary" type="button" disabled>✓ 确认替换 (⌘↵)</button>
+      </div>
+    </footer>
+  </div>
+
+  <script src="js/dialog.js"></script>
+</body>
+</html>

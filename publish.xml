@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<jsplugins>
+    <jspluginonline enable="enable_dev" install="http://127.0.0.1:38890" url="http://127.0.0.1:38890/" name="WpsAiRewriter" type="wps" debug=""/>
+    <jspluginonline enable="enable_dev" install="http://127.0.0.1:38890" url="http://127.0.0.1:38890/" name="WpsAiRewriter" type="wpp" debug=""/>
+</jsplugins>

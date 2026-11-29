@@ -1,0 +1,7 @@
+.DS_Store
+node_modules/
+*.log
+.wps-ai-config.json
+config.local.json
+server/launchd-bridge
+server/wpsai-popup

@@ -1,0 +1,153 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>模型与接口设置 · WPS AI 改写助手</title>
+  <link rel="stylesheet" href="css/app.css" />
+  <script src="js/util.js"></script>
+  <script src="js/prompts.js"></script>
+</head>
+<body>
+  <div class="app-shell">
+    <header class="topbar">
+      <div class="topbar-left">
+        <h1 class="app-title">模型与接口设置</h1>
+        <span class="badge">OpenAI 兼容协议</span>
+      </div>
+      <div class="topbar-right">
+        <button id="btnBackDialog" class="btn btn-sm hidden" type="button">← 返回改写</button>
+      </div>
+    </header>
+
+    <main class="settings-scroll">
+      <div id="settingsAlert" class="alert hidden">
+        <span id="settingsAlertMsg"></span>
+      </div>
+
+      <section class="card">
+        <h2 class="card-title">自定义大模型接口（URL / Key / Model）</h2>
+
+        <div class="form-group">
+          <div class="form-label"><span>常用服务商快速填入（可任意修改）</span></div>
+          <div id="templateChips" class="template-chips"></div>
+        </div>
+
+        <div class="form-group">
+          <label class="form-label" for="apiUrlInput">
+            <span>API URL（Base URL 或完整 Chat Completions 地址）</span>
+          </label>
+          <input
+            id="apiUrlInput"
+            class="input mono"
+            type="url"
+            placeholder="例如：https://api.deepseek.com/v1 或 https://your-gateway.com/v1/chat/completions"
+          />
+          <div id="resolvedEndpointHint" class="form-hint"></div>
+        </div>
+
+        <div class="form-group">
+          <label class="form-label" for="apiKeyInput">
+            <span>API Key（密钥仅保存在本机，权限 0600）</span>
+            <button id="btnClearKey" class="btn btn-sm hidden" type="button">清除已保存密钥</button>
+          </label>
+          <div class="input-with-action">
+            <input
+              id="apiKeyInput"
+              class="input mono"
+              type="password"
+              autocomplete="off"
+              placeholder="请输入 sk-...（本地 Ollama 可留空）"
+            />
+            <button id="btnToggleKey" class="btn btn-sm" type="button">显示</button>
+          </div>
+          <div id="keyStatusHint" class="form-hint"></div>
+        </div>
+
+        <div class="form-group">
+          <label class="form-label" for="modelInput">
+            <span>模型名称（Model ID）</span>
+          </label>
+          <div class="input-with-action">
+            <input
+              id="modelInput"
+              class="input mono"
+              type="text"
+              placeholder="例如：sensenova-6.8-flash-lite / deepseek-chat / gpt-4o-mini"
+            />
+            <button id="btnFetchModels" class="btn btn-sm" type="button">拉取模型</button>
+          </div>
+          <div id="modelChips" class="template-chips hidden" style="margin-top: 6px; margin-bottom: 0;"></div>
+        </div>
+      </section>
+
+      <details class="advanced-box">
+        <summary>高级参数与提示词设置</summary>
+
+        <div class="grid-2" style="margin-bottom: 12px;">
+          <div class="form-group" style="margin-bottom: 0;">
+            <label class="form-label" for="temperatureInput">
+              <span>创意度（Temperature）</span>
+              <span id="temperatureVal" class="mono">0.4</span>
+            </label>
+            <input id="temperatureInput" type="range" min="0" max="1.5" step="0.1" value="0.4" />
+          </div>
+
+          <div class="form-group" style="margin-bottom: 0;">
+            <label class="form-label" for="maxTokensInput"><span>最大输出 Token</span></label>
+            <input id="maxTokensInput" class="input mono" type="number" min="128" max="32768" step="128" value="2048" />
+          </div>
+        </div>
+
+        <div class="grid-2" style="margin-bottom: 12px;">
+          <div class="form-group" style="margin-bottom: 0;">
+            <label class="form-label" for="timeoutInput"><span>请求超时（秒）</span></label>
+            <input id="timeoutInput" class="input mono" type="number" min="10" max="300" step="5" value="60" />
+          </div>
+
+          <div class="form-group" style="margin-bottom: 0; justify-content: flex-end;">
+            <label class="checkbox-label" style="padding: 8px 0;">
+              <input id="defaultTrackRevisions" type="checkbox" />
+              <span>默认以 WPS 修订模式写入</span>
+            </label>
+            <label class="checkbox-label">
+              <input id="autoRunOnOpen" type="checkbox" checked />
+              <span>打开弹窗后自动开始改写</span>
+            </label>
+          </div>
+        </div>
+
+        <div class="form-group">
+          <label class="form-label" for="systemPromptInput"><span>全局系统提示词（System Prompt）</span></label>
+          <textarea id="systemPromptInput" class="textarea" rows="3"></textarea>
+        </div>
+
+        <div class="form-group">
+          <label class="form-label" for="customHeadersInput">
+            <span>额外请求头 JSON（可选，如企业网关鉴权头）</span>
+          </label>
+          <textarea
+            id="customHeadersInput"
+            class="textarea mono"
+            rows="2"
+            placeholder='例如：{"X-Custom-Header": "value"}'
+          ></textarea>
+        </div>
+      </details>
+    </main>
+
+    <footer class="footer">
+      <div class="footer-left">
+        <button id="btnTestConn" class="btn" type="button">测试连接</button>
+        <span id="testStatus" class="status-text"></span>
+      </div>
+      <div class="footer-right">
+        <button id="btnClose" class="btn" type="button">关闭</button>
+        <button id="btnSave" class="btn btn-primary" type="button">保存设置</button>
+      </div>
+    </footer>
+  </div>
+
+  <script src="js/settings.js"></script>
+</body>
+</html>

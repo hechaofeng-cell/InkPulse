@@ -1,0 +1,251 @@
+# InkPulse
+
+> **落笔即脉动** — 为 **macOS 版 WPS 文字（docx）**、**WPS 演示（PPT / pptx）** 与 **WPS PDF / 任意应用** 打造的自带大模型（BYOK）改写与翻译助手：划词即弹轻量流式对比窗，确认后一键原地替换、修订写入或双语插入，**开机 0 进程常驻**。
+
+[![Platform: macOS](https://img.shields.io/badge/Platform-macOS-111827?logo=apple)](https://github.com/hechaofeng-cell/InkPulse)
+[![Node.js >= 18](https://img.shields.io/badge/Node.js-%3E%3D18-339933?logo=node.js&logoColor=white)](https://nodejs.org/)
+[![Dependencies: Zero](https://img.shields.io/badge/Dependencies-Zero-0ea5e9)](./package.json)
+[![License: MIT](https://img.shields.io/badge/License-MIT-f59e0b)](./LICENSE)
+
+---
+
+## 为什么做这个项目？
+
+在 macOS 上用 WPS 写论文、改汇报、做双语 PPT 或读英文 PDF 时，常规 AI 工作流往往很割裂：
+
+- **频繁切窗复制粘贴**：在 WPS 和浏览器之间反复切换，写完还要肉眼核对改了哪里；
+- **模型被绑定**：商业内置 AI 无法自带 API Key，也无法自由切换 DeepSeek、千问、OpenAI、企业网关或本地 Ollama；
+- **WPS PDF 没有插件入口**：WPS 官方 JS 加载项暂不支持 `type="pdf"`；
+- **常驻后台吃内存**：不少本地小工具开机自启、长期驻留。
+
+**InkPulse** 用一套**零第三方 npm 依赖**的轻量方案解决上述问题：原生嵌入 WPS 文字与 PPT，用 Swift 原生悬浮窗补齐 WPS PDF 及全系统划词，并借助 macOS `launchd` Socket 激活实现「**用时秒醒、关完即走**」。
+
+> 完整的功能需求清单（FR-01 ~ FR-08）、非功能指标与 API 契约详见：[功能需求与技术架构规格文档 (`docs/REQUIREMENTS.md`)](./docs/REQUIREMENTS.md)
+
+---
+
+## 核心能力一览
+
+### 三大场景能力矩阵
+
+| 使用场景 | 接入方式 | 触发方式 | 选区 / 取词能力 | 写回与输出动作 |
+| :--- | :--- | :--- | :--- | :--- |
+| **WPS 文字 (`wps`)** | WPS 原生 JS 加载项 | 顶部「AI 改写」选项卡 + 正文/表格/列表右键菜单 | 选中文字；光标未框选时**自动抓取当前段落**；自动附带前后 140 字上下文 | `⌘+Enter` 原地替换 · **WPS 修订模式写入** · 双语插入下方 · 完整兼容 `⌘+Z` 撤销 |
+| **WPS 演示 (`wpp`)** | WPS 原生 JS 加载项 | 顶部「AI 改写」选项卡 + 文本框编辑/形状右键菜单 | 框选部分文字 · **单击选中整个文本框** · PPT 表格单元格 | 原地替换 · **双语插入下方**（一键制作中英双语 PPT） |
+| **WPS PDF / 任意 App** | macOS 系统服务 + 原生 Swift `WKWebView` 浮窗 | 全局快捷键（推荐 `⌃⌥T` 翻译 / `⌃⌥R` 润色） | 自动取词（辅助功能）或读取剪贴板，空内容时自动展开粘贴框 | `⌘+Enter` 复制结果并自动关闭 · 一键复制双语 · `Esc` 关闭 |
+
+### 更多特性
+
+- **三视图流式工作台**：
+  - **差异对比（Diff）**：专为中英文混排优化的 LCS Diff 引擎（红删绿增 + 变更字数统计，超长文本自动降级行级对比防卡顿）；
+  - **左右对照（Split）**：触发翻译模式时自动切换为双语左右对照；
+  - **直接编辑（Edit）**：生成后可在弹窗里直接微调字句，再确认写回。
+- **9 种内置预设 + 自定义指令**：
+  - **改写（6）**：智能润色、语法纠错、精简提炼、正式专业、学术表达、丰富扩写；
+  - **翻译（3）**：智能互译（中↔英自动识别）、中译英、英译中；
+  - **自定义指令**：输入任意自然语言要求（如「改成 3 条 PPT 要点」「译为日文」），回车即生成。
+- **文档排版安全保护**：自动识别并保留 WPS 选区末尾的段落符 `\r` 与表格单元格结束符 `\u0007`，避免替换文本时破坏段落或表格结构。
+- **任意 OpenAI 兼容模型**：
+  - 内置 **DeepSeek、商汤日日新、通义千问、OpenAI、Kimi、智谱 GLM、本地 Ollama** 7 套快捷模板；
+  - 支持 Base URL 自动补全、完整路径及 `#raw` 字面量地址，支持自定义 HTTP 请求头；
+  - 支持一键「**拉取模型列表**」、瞬时断连自动重试、流式/非流式 JSON 双兼容，以及 429 限流智能诊断（自动验证 Key 并推荐可用模型）。
+- **不开机自启，按需唤醒自动退出**：
+  - 基于 macOS `launchd` Socket 激活（`RunAtLoad=false`、`KeepAlive=false`），平时 **0 进程常驻**；
+  - 仅在打开 WPS 或触发划词浮窗时按需唤醒；当 WPS 与浮窗均退出且空闲约 30 秒后自动停止并释放内存。
+
+---
+
+## 工作原理与架构
+
+```mermaid
+flowchart LR
+  subgraph Client["触发层（macOS）"]
+    W["WPS 文字 / PPT\n(Ribbon + 右键菜单)"]
+    P["WPS PDF / 任意 App\n(全局快捷键 → Swift WKWebView 浮窗)"]
+  end
+
+  subgraph Wake["按需唤醒（launchd）"]
+    L["Socket 监听 127.0.0.1:38890\nRunAtLoad=false · KeepAlive=false"]
+    B["C 桥接器\nserver/launchd-bridge"]
+    L --> B
+  end
+
+  subgraph Local["本地代理服务（Node.js 零依赖）"]
+    S["HTTP + SSE 流式代理\nserver/index.js & llm-proxy.js"]
+    C["本机配置 (权限 0600)\n~/.wps-ai-rewriter/config.json"]
+    S <--> C
+  end
+
+  API["自定义大模型 API\n(OpenAI 兼容协议 / 本地 Ollama)"]
+
+  W <--> L
+  P <--> L
+  B -->|"移交 LISTEN_FD"| S
+  S <-->|"HTTPS / SSE"| API
+```
+
+---
+
+## 快速开始（macOS）
+
+### 环境要求
+
+- **操作系统**：macOS（已适配 WPS Office 国区版与国际版）
+- **Node.js**：`>= 18.0.0`（运行 `node -v` 确认）
+- **可选工具链**：Xcode Command Line Tools（`clang` 用于编译 `launchd` 按需唤醒桥接器；`swiftc` 用于编译原生 `WKWebView` 悬浮窗，未安装时浮窗自动回退至浏览器打开）
+
+### 第 1 步：克隆并一键安装
+
+```bash
+git clone https://github.com/hechaofeng-cell/InkPulse.git
+cd InkPulse
+npm run install-mac
+```
+
+安装脚本会自动完成以下 3 件事：
+1. 向 WPS 的 `publish.xml` 注册文字（`wps`）与演示（`wpp`）加载项（完整保留你已有的其他加载项）；
+2. 编译原生 macOS 悬浮窗（`server/wpsai-popup`）并安装两条系统快捷服务到 `~/Library/Services/`；
+3. 编译 `server/launchd-bridge` 并注册按需 Socket 触发器 `com.wpsai.rewriter`（如希望手动运行 `npm start`，可使用 `bash scripts/install-mac.sh --no-socket`）。
+
+> **提示（macOS 隐私保护 / TCC）**：若终端无权限写入 WPS 沙盒容器的 `publish.xml`，脚本会保留已完成的其他安装项。你只需在访达按 **`⌘ + Shift + G`** 前往：
+> ```text
+> ~/Library/Containers/com.kingsoft.wpsoffice.mac/Data/.kingsoft/wps/jsaddons
+> ```
+> 将本项目根目录的 [`publish.xml`](./publish.xml)（已包含 `wps` + `wpp` 两条配置）复制覆盖进去即可。
+
+### 第 2 步：完全退出并重启 WPS
+
+在 Dock 栏右键 WPS 图标选择 **「退出」**（或按 **`⌘ + Q`**），重新打开 WPS 文字或 WPS PPT，即可看到顶部 **「AI 改写」** 选项卡与右键菜单。
+
+### 第 3 步：填写你的大模型接口与密钥
+
+点击 WPS 顶部 **「AI 改写 → 接口与密钥」**（或直接打开 `http://127.0.0.1:38890/settings.html`）：
+
+1. 选择常用服务商模板，或手动填写任意 OpenAI 兼容的 **API URL**（支持 Base URL、完整路径或在末尾加 `#raw` 强制字面地址）；
+2. 填入 **API Key**（本地 Ollama 等免鉴权接口可留空）；
+3. 点击 **「拉取模型」** 自动列出可用模型，点击 **「测试连接」** 验证后保存即可。
+
+### 第 4 步：为 WPS PDF 划词浮窗绑定全局快捷键（只需设一次）
+
+1. 打开 macOS **系统设置 → 键盘 → 键盘快捷键 → 服务 → 通用**；
+2. 找到以下两项并双击右侧设置顺手的快捷键：
+   - **WPS AI 划词翻译** → 推荐 `⌃⌥T`（Control + Option + T）
+   - **WPS AI 划词润色** → 推荐 `⌃⌥R`（Control + Option + R）
+3. *(可选，实现 PDF 零复制一步到位)* 在 **系统设置 → 隐私与安全性 → 辅助功能** 中授权后，划选 PDF 文字直接按快捷键会自动复制并弹窗；未授权时先按 `⌘ + C` 再按快捷键同样立即弹窗。
+
+---
+
+## 日常使用速查
+
+| 场景 | 触发方式 | 确认与快捷键 |
+| :--- | :--- | :--- |
+| **WPS 文字（docx）** | 选中文本（或光标放段内）→ 右键或点顶部「AI 改写」 | `⌘ + Enter` 原地替换 · 勾选「以 WPS 修订模式写入」 · 点「插入下方」 · `Esc` 关闭 |
+| **WPS PPT（pptx）** | 框选文字 / 单击整个文本框 / 表格单元格 → 右键或点顶部「AI 改写」 | `⌘ + Enter` 原地替换 · 点「双语插入下方」生成中英双语页 |
+| **WPS PDF / 任意 App** | 划选文字 → 按绑定的全局快捷键（如 `⌃⌥T` / `⌃⌥R`） | `⌘ + Enter` 复制结果并自动关闭 · 点「复制双语」 · `Esc` 关闭 |
+| **模型与高级设置** | WPS 顶部「接口与密钥」或弹窗右上角 `⚙ 设置` | 支持温度、最大 Token、超时、系统提示词、自定义请求头 |
+
+---
+
+## 隐私与安全
+
+- **仅本机监听**：本地 HTTP 代理默认只绑定 `127.0.0.1:38890`，不对外网暴露；
+- **密钥隔离存储**：配置文件保存在 `~/.wps-ai-rewriter/config.json`（目录权限 `0700`，文件权限 `0600`），前端接口仅返回脱敏摘要，永不回传明文 Key；
+- **零第三方依赖、零遥测**：除请求你主动配置的大模型接口外，不向任何第三方服务器发送数据。
+
+---
+
+## 项目结构
+
+```text
+InkPulse/
+├── addon/                      # WPS 加载项与弹窗前端（原生 HTML/CSS/JS）
+│   ├── index.html              # 加载项入口页
+│   ├── ribbon.xml              # WPS 文字 + PPT 顶部选项卡与 5 类右键菜单定义
+│   ├── dialog.html             # 流式 Diff / 左右对照 / 直接编辑对比弹窗
+│   ├── settings.html           # 模型接口、密钥、高级参数与连通性诊断页
+│   ├── css/app.css             # 弹窗与设置页样式
+│   ├── images/                 # 11 枚功能区/右键菜单 PNG 图标
+│   └── js/
+│       ├── ribbon.js           # Ribbon 回调与弹窗拉起
+│       ├── wps-bridge.js       # WPS 文字 & PPT 选区捕获、格式保护与安全写回
+│       ├── diff.js             # 中英文混合分词 + Uint32Array LCS Diff 引擎
+│       ├── prompts.js          # 9 种内置预设与 7 家服务商快捷模板
+│       ├── dialog.js           # 弹窗状态机与 SSE 流式消费
+│       ├── settings.js         # 设置表单、模型拉取与连接测试交互
+│       └── util.js             # 宿主环境探测、存储封装与浮窗通信桥
+├── server/                     # 本地代理与原生 macOS 辅助程序
+│   ├── index.js                # 零依赖 HTTP 服务器、划词会话存储与按需退出守卫
+│   ├── llm-proxy.js            # OpenAI 兼容 SSE 流式代理、重试与 429 诊断
+│   ├── config-store.js         # URL 规范化、0600 安全持久化与旧配置预设迁移
+│   ├── launchd-bridge.c        # macOS launchd Socket 按需激活 C 桥接器
+│   └── wpsai-popup.swift       # 原生 Cocoa + WKWebView 轻量划词悬浮窗
+├── scripts/                    # macOS 安装、卸载、快捷服务与图标生成脚本
+│   ├── install-mac.sh          # 一键注册 WPS 插件、编译原生组件与配置 launchd
+│   ├── uninstall-mac.sh        # 干净卸载（支持 --purge-config）
+│   ├── install-quick-actions.js# 生成/移除 macOS 系统服务 .workflow
+│   ├── quick-trigger.sh        # 全局快捷键取词与浮窗唤起脚本
+│   └── generate-icons.js       # 生成 addon/images/*.png
+├── docs/
+│   └── REQUIREMENTS.md         # 完整功能需求（PRD）与技术架构规格文档
+├── tests/
+│   └── run-tests.js            # 5 大类 11 项单元与端到端自动化测试
+├── publish.xml                 # WPS 文字 (wps) + 演示 (wpp) 加载项注册模板
+├── CHANGELOG.md                # 版本更新记录
+└── LICENSE                     # MIT 许可证
+```
+
+---
+
+## 开发、测试与卸载
+
+```bash
+# 运行完整自动化测试（5 大模块 11 项用例）
+npm test
+
+# 手动前台启动本地服务（调试或不使用 launchd 时）
+npm start
+
+# 卸载加载项、按需触发器与 macOS 快捷服务（默认保留你的 API 配置文件）
+npm run uninstall-mac
+
+# 卸载并一并删除 ~/.wps-ai-rewriter 配置目录
+bash scripts/uninstall-mac.sh --purge-config
+```
+
+---
+
+## 常见问题（FAQ）
+
+<details>
+<summary><strong>1. 重启 WPS 后没有看到「AI 改写」选项卡或右键菜单？</strong></summary>
+
+1. 请确认是**完全退出** WPS（按 `⌘ + Q` 或 Dock 右键退出），而非仅关闭文档窗口；
+2. 检查 `~/Library/Containers/com.kingsoft.wpsoffice.mac/Data/.kingsoft/wps/jsaddons/publish.xml` 中是否包含 `name="WpsAiRewriter"` 的 `type="wps"` 和 `type="wpp"` 两条记录；
+3. 访问 `http://127.0.0.1:38890/api/health`，确认返回 `{"ok":true,...}`。
+</details>
+
+<details>
+<summary><strong>2. 测试连接提示 429 限流或「网络连接被远端重置」怎么办？</strong></summary>
+
+- **429 限流**：设置页会自动探测 `/models`，若提示「认证已通过」，可直接点击下方推荐的其他可用模型切换重试；
+- **网络连接被重置（`ECONNRESET` / `UND_ERR_SOCKET`）**：若本机开启了代理/VPN，建议将国内模型服务商域名加入直连规则后再试。
+</details>
+
+<details>
+<summary><strong>3. WPS PDF 按下全局快捷键没有反应？</strong></summary>
+
+1. 确认已在 **系统设置 → 键盘 → 键盘快捷键 → 服务 → 通用** 中勾选并绑定了「WPS AI 划词翻译」和「WPS AI 划词润色」；
+2. 若希望划词后无需手动 `⌘ + C`，需在 **系统设置 → 隐私与安全性 → 辅助功能** 中授权相应终端/服务组件；未授权时先按 `⌘ + C` 再按快捷键同样可用。
+</details>
+
+<details>
+<summary><strong>4. 如何查看本地服务运行日志？</strong></summary>
+
+按需唤醒模式下的标准输出与错误日志位于 `~/.wps-ai-rewriter/server.log` 和 `~/.wps-ai-rewriter/server.err.log`。
+</details>
+
+---
+
+## 许可证
+
+本项目基于 [MIT License](./LICENSE) 开源。

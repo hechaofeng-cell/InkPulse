@@ -1,0 +1,167 @@
+(function (global) {
+  'use strict';
+
+  function getWpsApp() {
+    try {
+      if (global.Application) return global.Application;
+      if (global.wps && typeof global.wps.WppApplication === 'function') {
+        const wpp = global.wps.WppApplication();
+        if (wpp && wpp.ActivePresentation) return wpp;
+      }
+      if (global.wps && typeof global.wps.WpsApplication === 'function') {
+        const wps = global.wps.WpsApplication();
+        if (wps && wps.ActiveDocument) return wps;
+      }
+      if (global.wps && global.wps.Application) return global.wps.Application;
+    } catch (_) {
+      // Running outside WPS host
+    }
+    return null;
+  }
+
+  function getHostType(overrideApp) {
+    const app = overrideApp || getWpsApp();
+    if (!app) return 'standalone';
+    try {
+      if (app.ActivePresentation) return 'wpp';
+    } catch (_) {
+      // ignore
+    }
+    try {
+      if (app.ActiveDocument) return 'wps';
+    } catch (_) {
+      // ignore
+    }
+    try {
+      const name = String(app.Name || '');
+      if (/wpp|presentation|演示/i.test(name)) return 'wpp';
+      if (/wps|writer|文字/i.test(name)) return 'wps';
+    } catch (_) {
+      // ignore
+    }
+    return 'wps';
+  }
+
+  function isWpsEnv() {
+    return Boolean(getWpsApp());
+  }
+
+  function getBaseUrl() {
+    const loc = global.location;
+    if (!loc) return 'http://127.0.0.1:38890/';
+    const href = loc.href.split('?')[0].split('#')[0];
+    const idx = href.lastIndexOf('/');
+    return idx >= 0 ? href.slice(0, idx + 1) : href + '/';
+  }
+
+  function getApiBase() {
+    const loc = global.location;
+    if (loc && (loc.protocol === 'http:' || loc.protocol === 'https:')) {
+      return loc.origin;
+    }
+    return 'http://127.0.0.1:38890';
+  }
+
+  function storageSet(key, value) {
+    const serialized = typeof value === 'string' ? value : JSON.stringify(value);
+    try {
+      const app = getWpsApp();
+      if (app && app.PluginStorage && typeof app.PluginStorage.setItem === 'function') {
+        app.PluginStorage.setItem(key, serialized);
+      } else if (global.wps && global.wps.PluginStorage && typeof global.wps.PluginStorage.setItem === 'function') {
+        global.wps.PluginStorage.setItem(key, serialized);
+      }
+    } catch (_) {
+      // ignore host storage error
+    }
+    try {
+      global.localStorage.setItem(key, serialized);
+    } catch (_) {
+      // ignore localStorage restriction
+    }
+  }
+
+  function storageGet(key) {
+    try {
+      const app = getWpsApp();
+      if (app && app.PluginStorage && typeof app.PluginStorage.getItem === 'function') {
+        const val = app.PluginStorage.getItem(key);
+        if (val !== null && val !== undefined && val !== '') return val;
+      } else if (global.wps && global.wps.PluginStorage && typeof global.wps.PluginStorage.getItem === 'function') {
+        const val = global.wps.PluginStorage.getItem(key);
+        if (val !== null && val !== undefined && val !== '') return val;
+      }
+    } catch (_) {
+      // fallback to localStorage
+    }
+    try {
+      return global.localStorage.getItem(key);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  function storageGetJson(key) {
+    const raw = storageGet(key);
+    if (!raw) return null;
+    try {
+      return JSON.parse(raw);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  function closeDialog() {
+    try {
+      if (global.webkit && global.webkit.messageHandlers && global.webkit.messageHandlers.wpsAiPopup) {
+        global.webkit.messageHandlers.wpsAiPopup.postMessage({ action: 'close' });
+        return;
+      }
+    } catch (_) {
+      // fallback to window.close
+    }
+    try {
+      global.close();
+    } catch (_) {
+      // fallback
+    }
+    try {
+      global.opener = null;
+      global.open('', '_self');
+      global.close();
+    } catch (_) {
+      // ignore
+    }
+  }
+
+  function escapeHtml(str) {
+    return String(str || '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
+  }
+
+  function getQueryParam(name) {
+    try {
+      return new URLSearchParams(global.location.search).get(name);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  global.WpsAiUtil = {
+    getWpsApp,
+    getHostType,
+    isWpsEnv,
+    getBaseUrl,
+    getApiBase,
+    storageSet,
+    storageGet,
+    storageGetJson,
+    closeDialog,
+    escapeHtml,
+    getQueryParam
+  };
+})(window);

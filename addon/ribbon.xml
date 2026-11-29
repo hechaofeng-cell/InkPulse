@@ -1,0 +1,148 @@
+<?xml version="1.0" encoding="utf-8"?>
+<customUI xmlns="http://schemas.microsoft.com/office/2009/07/customui" onLoad="OnAddinLoad">
+  <ribbon startFromScratch="false">
+    <tabs>
+      <tab id="wpsAiRewriterTab" label="AI 改写">
+        <group id="wpsAiQuickGroup" label="快速改写">
+          <button id="btnPolish" label="智能润色" size="large" onAction="OnAction" getImage="GetImage" getEnabled="GetEnabled" />
+          <button id="btnFix" label="语法纠错" size="large" onAction="OnAction" getImage="GetImage" getEnabled="GetEnabled" />
+          <button id="btnConcise" label="精简提炼" size="large" onAction="OnAction" getImage="GetImage" getEnabled="GetEnabled" />
+        </group>
+
+        <group id="wpsAiTranslateGroup" label="AI 翻译">
+          <button id="btnTranslate" label="智能互译" size="large" onAction="OnAction" getImage="GetImage" getEnabled="GetEnabled" />
+          <button id="btnZh2En" label="中译英" size="large" onAction="OnAction" getImage="GetImage" getEnabled="GetEnabled" />
+          <button id="btnEn2Zh" label="英译中" size="large" onAction="OnAction" getImage="GetImage" getEnabled="GetEnabled" />
+        </group>
+
+        <group id="wpsAiStyleGroup" label="风格与指令">
+          <button id="btnFormal" label="正式专业" size="large" onAction="OnAction" getImage="GetImage" getEnabled="GetEnabled" />
+          <button id="btnAcademic" label="学术表达" size="large" onAction="OnAction" getImage="GetImage" getEnabled="GetEnabled" />
+          <button id="btnExpand" label="丰富扩写" size="large" onAction="OnAction" getImage="GetImage" getEnabled="GetEnabled" />
+          <button id="btnCustom" label="自定义指令" size="large" onAction="OnAction" getImage="GetImage" getEnabled="GetEnabled" />
+        </group>
+
+        <group id="wpsAiConfigGroup" label="模型设置">
+          <button id="btnSettings" label="接口与密钥" size="large" onAction="OnAction" getImage="GetImage" getEnabled="GetEnabled" />
+        </group>
+      </tab>
+    </tabs>
+  </ribbon>
+
+  <contextMenus>
+    <!-- WPS 文字：正文选中文本右键菜单 -->
+    <contextMenu idMso="ContextMenuText">
+      <menuSeparator id="ctxTextSepTop" />
+      <button id="ctxTextPolishQuick" label="AI 一键润色" onAction="OnAction" getImage="GetImage" visible="true" />
+      <button id="ctxTextTranslateQuick" label="AI 智能翻译" onAction="OnAction" getImage="GetImage" visible="true" />
+      <menu id="ctxTextAiMenu" label="AI 改写与翻译" getImage="GetImage">
+        <button id="ctxTextPolish" label="智能润色" onAction="OnAction" getImage="GetImage" />
+        <button id="ctxTextFix" label="语法纠错" onAction="OnAction" getImage="GetImage" />
+        <button id="ctxTextConcise" label="精简提炼" onAction="OnAction" getImage="GetImage" />
+        <menuSeparator id="ctxTextSepTrans" />
+        <button id="ctxTextTranslate" label="智能互译（中↔英）" onAction="OnAction" getImage="GetImage" />
+        <button id="ctxTextZh2En" label="翻译为英文" onAction="OnAction" getImage="GetImage" />
+        <button id="ctxTextEn2Zh" label="翻译为中文" onAction="OnAction" getImage="GetImage" />
+        <menuSeparator id="ctxTextSepStyle" />
+        <button id="ctxTextFormal" label="正式专业" onAction="OnAction" getImage="GetImage" />
+        <button id="ctxTextAcademic" label="学术表达" onAction="OnAction" getImage="GetImage" />
+        <button id="ctxTextExpand" label="丰富扩写" onAction="OnAction" getImage="GetImage" />
+        <menuSeparator id="ctxTextSepInner" />
+        <button id="ctxTextCustom" label="自定义指令改写…" onAction="OnAction" getImage="GetImage" />
+        <button id="ctxTextSettings" label="模型与密钥设置…" onAction="OnAction" getImage="GetImage" />
+      </menu>
+    </contextMenu>
+
+    <!-- WPS 文字：表格单元格内选中文本右键菜单 -->
+    <contextMenu idMso="ContextMenuTextTable">
+      <menuSeparator id="ctxTableSepTop" />
+      <button id="ctxTablePolishQuick" label="AI 一键润色" onAction="OnAction" getImage="GetImage" visible="true" />
+      <button id="ctxTableTranslateQuick" label="AI 智能翻译" onAction="OnAction" getImage="GetImage" visible="true" />
+      <menu id="ctxTableAiMenu" label="AI 改写与翻译" getImage="GetImage">
+        <button id="ctxTablePolish" label="智能润色" onAction="OnAction" getImage="GetImage" />
+        <button id="ctxTableFix" label="语法纠错" onAction="OnAction" getImage="GetImage" />
+        <button id="ctxTableConcise" label="精简提炼" onAction="OnAction" getImage="GetImage" />
+        <menuSeparator id="ctxTableSepTrans" />
+        <button id="ctxTableTranslate" label="智能互译（中↔英）" onAction="OnAction" getImage="GetImage" />
+        <button id="ctxTableZh2En" label="翻译为英文" onAction="OnAction" getImage="GetImage" />
+        <button id="ctxTableEn2Zh" label="翻译为中文" onAction="OnAction" getImage="GetImage" />
+        <menuSeparator id="ctxTableSepStyle" />
+        <button id="ctxTableFormal" label="正式专业" onAction="OnAction" getImage="GetImage" />
+        <button id="ctxTableAcademic" label="学术表达" onAction="OnAction" getImage="GetImage" />
+        <button id="ctxTableExpand" label="丰富扩写" onAction="OnAction" getImage="GetImage" />
+        <menuSeparator id="ctxTableSepInner" />
+        <button id="ctxTableCustom" label="自定义指令改写…" onAction="OnAction" getImage="GetImage" />
+        <button id="ctxTableSettings" label="模型与密钥设置…" onAction="OnAction" getImage="GetImage" />
+      </menu>
+    </contextMenu>
+
+    <!-- WPS 文字：列表项选中文本右键菜单 -->
+    <contextMenu idMso="ContextMenuList">
+      <menuSeparator id="ctxListSepTop" />
+      <button id="ctxListPolishQuick" label="AI 一键润色" onAction="OnAction" getImage="GetImage" visible="true" />
+      <button id="ctxListTranslateQuick" label="AI 智能翻译" onAction="OnAction" getImage="GetImage" visible="true" />
+      <menu id="ctxListAiMenu" label="AI 改写与翻译" getImage="GetImage">
+        <button id="ctxListPolish" label="智能润色" onAction="OnAction" getImage="GetImage" />
+        <button id="ctxListFix" label="语法纠错" onAction="OnAction" getImage="GetImage" />
+        <button id="ctxListConcise" label="精简提炼" onAction="OnAction" getImage="GetImage" />
+        <menuSeparator id="ctxListSepTrans" />
+        <button id="ctxListTranslate" label="智能互译（中↔英）" onAction="OnAction" getImage="GetImage" />
+        <button id="ctxListZh2En" label="翻译为英文" onAction="OnAction" getImage="GetImage" />
+        <button id="ctxListEn2Zh" label="翻译为中文" onAction="OnAction" getImage="GetImage" />
+        <menuSeparator id="ctxListSepStyle" />
+        <button id="ctxListFormal" label="正式专业" onAction="OnAction" getImage="GetImage" />
+        <button id="ctxListAcademic" label="学术表达" onAction="OnAction" getImage="GetImage" />
+        <button id="ctxListExpand" label="丰富扩写" onAction="OnAction" getImage="GetImage" />
+        <menuSeparator id="ctxListSepInner" />
+        <button id="ctxListCustom" label="自定义指令改写…" onAction="OnAction" getImage="GetImage" />
+        <button id="ctxListSettings" label="模型与密钥设置…" onAction="OnAction" getImage="GetImage" />
+      </menu>
+    </contextMenu>
+
+    <!-- WPS 演示 (PPT)：文本框内编辑文字右键菜单 -->
+    <contextMenu idMso="ContextMenuTextEdit">
+      <menuSeparator id="ctxPptTextSepTop" />
+      <button id="ctxPptTextPolishQuick" label="AI 一键润色" onAction="OnAction" getImage="GetImage" visible="true" />
+      <button id="ctxPptTextTranslateQuick" label="AI 智能翻译" onAction="OnAction" getImage="GetImage" visible="true" />
+      <menu id="ctxPptTextAiMenu" label="AI 改写与翻译" getImage="GetImage">
+        <button id="ctxPptTextPolish" label="智能润色" onAction="OnAction" getImage="GetImage" />
+        <button id="ctxPptTextFix" label="语法纠错" onAction="OnAction" getImage="GetImage" />
+        <button id="ctxPptTextConcise" label="精简提炼" onAction="OnAction" getImage="GetImage" />
+        <menuSeparator id="ctxPptTextSepTrans" />
+        <button id="ctxPptTextTranslate" label="智能互译（中↔英）" onAction="OnAction" getImage="GetImage" />
+        <button id="ctxPptTextZh2En" label="翻译为英文" onAction="OnAction" getImage="GetImage" />
+        <button id="ctxPptTextEn2Zh" label="翻译为中文" onAction="OnAction" getImage="GetImage" />
+        <menuSeparator id="ctxPptTextSepStyle" />
+        <button id="ctxPptTextFormal" label="正式专业" onAction="OnAction" getImage="GetImage" />
+        <button id="ctxPptTextAcademic" label="学术表达" onAction="OnAction" getImage="GetImage" />
+        <button id="ctxPptTextExpand" label="丰富扩写" onAction="OnAction" getImage="GetImage" />
+        <menuSeparator id="ctxPptTextSepInner" />
+        <button id="ctxPptTextCustom" label="自定义指令改写…" onAction="OnAction" getImage="GetImage" />
+        <button id="ctxPptTextSettings" label="模型与密钥设置…" onAction="OnAction" getImage="GetImage" />
+      </menu>
+    </contextMenu>
+
+    <!-- WPS 演示 (PPT)：选中文本框/形状右键菜单 -->
+    <contextMenu idMso="ContextMenuShape">
+      <menuSeparator id="ctxPptShapeSepTop" />
+      <button id="ctxPptShapePolishQuick" label="AI 一键润色文本框" onAction="OnAction" getImage="GetImage" visible="true" />
+      <button id="ctxPptShapeTranslateQuick" label="AI 智能翻译文本框" onAction="OnAction" getImage="GetImage" visible="true" />
+      <menu id="ctxPptShapeAiMenu" label="AI 改写与翻译" getImage="GetImage">
+        <button id="ctxPptShapePolish" label="智能润色" onAction="OnAction" getImage="GetImage" />
+        <button id="ctxPptShapeFix" label="语法纠错" onAction="OnAction" getImage="GetImage" />
+        <button id="ctxPptShapeConcise" label="精简提炼" onAction="OnAction" getImage="GetImage" />
+        <menuSeparator id="ctxPptShapeSepTrans" />
+        <button id="ctxPptShapeTranslate" label="智能互译（中↔英）" onAction="OnAction" getImage="GetImage" />
+        <button id="ctxPptShapeZh2En" label="翻译为英文" onAction="OnAction" getImage="GetImage" />
+        <button id="ctxPptShapeEn2Zh" label="翻译为中文" onAction="OnAction" getImage="GetImage" />
+        <menuSeparator id="ctxPptShapeSepStyle" />
+        <button id="ctxPptShapeFormal" label="正式专业" onAction="OnAction" getImage="GetImage" />
+        <button id="ctxPptShapeAcademic" label="学术表达" onAction="OnAction" getImage="GetImage" />
+        <button id="ctxPptShapeExpand" label="丰富扩写" onAction="OnAction" getImage="GetImage" />
+        <menuSeparator id="ctxPptShapeSepInner" />
+        <button id="ctxPptShapeCustom" label="自定义指令改写…" onAction="OnAction" getImage="GetImage" />
+        <button id="ctxPptShapeSettings" label="模型与密钥设置…" onAction="OnAction" getImage="GetImage" />
+      </menu>
+    </contextMenu>
+  </contextMenus>
+</customUI>
