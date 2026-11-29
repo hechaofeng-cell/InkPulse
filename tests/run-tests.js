@@ -608,6 +608,7 @@ async function run() {
     }
     const quickTriggerSrc = fs.readFileSync(path.join(ROOT, 'scripts', 'quick-trigger.sh'), 'utf8');
     assert.ok(quickTriggerSrc.includes('changeCount'), 'quick-trigger.sh 应校验剪贴板 changeCount');
+    assert.ok(quickTriggerSrc.includes('NSUTF8StringEncoding'), 'quick-trigger.sh 应强制以 UTF-8 读取剪贴板防止 Automator 乱码');
     assert.ok(quickTriggerSrc.includes('X-InkPulse-Token'), 'quick-trigger.sh 应携带会话认证头');
 
     // Validate macOS Quick Action workflow generation in temp directory
@@ -951,6 +952,19 @@ async function run() {
       assert.strictEqual(qsRead.ok, true);
       assert.strictEqual(qsRead.captureStatus, 'clipboard_unchanged');
       assert.strictEqual(qsRead.needsConfirm, true);
+
+      const qsDenied = await fetch(`${base}/api/quick-session`, {
+        method: 'POST',
+        headers: authHeaders,
+        body: JSON.stringify({
+          text: 'Old clipboard content',
+          mode: 'translate',
+          sourceApp: 'WPS (PDF/文档)',
+          captureStatus: 'accessibility_denied'
+        })
+      }).then((r) => r.json());
+      assert.strictEqual(qsDenied.needsConfirm, true);
+      assert.ok(qsDenied.url.includes('auto=0'));
 
       // 10. Switching apiUrl origin in POST /api/config without new apiKey clears old key & sensitive headers
       const switchedCfg = await fetch(`${base}/api/config`, {

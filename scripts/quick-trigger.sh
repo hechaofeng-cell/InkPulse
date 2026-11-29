@@ -1,6 +1,10 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+# Automator Quick Actions run with a stripped C/MacRoman locale where `pbpaste` garbles UTF-8 Chinese into U+FFFD.
+export LANG="${LANG:-en_US.UTF-8}"
+export LC_ALL="en_US.UTF-8"
+
 PROJECT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 PORT="${WPS_AI_PORT:-38890}"
 HOST="127.0.0.1"
@@ -31,6 +35,36 @@ get_pasteboard_change_count() {
   /usr/bin/osascript -l JavaScript -e 'ObjC.import("AppKit"); $.NSPasteboard.generalPasteboard.changeCount' 2>/dev/null || echo ""
 }
 
+# Read macOS pasteboard strictly as UTF-8 via AppKit/Foundation (immune to Automator's MacRoman __CF_USER_TEXT_ENCODING).
+read_pasteboard_utf8() {
+  /usr/bin/osascript -l JavaScript -e '
+    ObjC.import("AppKit");
+    ObjC.import("Foundation");
+    const pb = $.NSPasteboard.generalPasteboard;
+    const str = pb.stringForType($.NSPasteboardTypeString);
+    if (str && !str.isNil()) {
+      const data = str.dataUsingEncoding($.NSUTF8StringEncoding);
+      if (data && !data.isNil()) {
+        $.NSFileHandle.fileHandleWithStandardOutput.writeData(data);
+      }
+    }
+  ' 2>/dev/null || true
+}
+
+wait_for_pasteboard_change() {
+  local before="$1"
+  local attempts="${2:-7}"
+  local current=""
+  for ((i = 0; i < attempts; i++)); do
+    /bin/sleep 0.05
+    current="$(get_pasteboard_change_count)"
+    if [[ -n "$before" && -n "$current" && "$current" != "$before" ]]; then
+      return 0
+    fi
+  done
+  return 1
+}
+
 # 1. Read piped stdin if provided by a text service or CLI caller
 if [[ -z "$TEXT" && ! -t 0 ]]; then
   TEXT="$(cat || true)"
@@ -42,19 +76,64 @@ if [[ "$FRONT_APP" =~ wps|WPS ]]; then
   FRONT_APP="WPS (PDF/文档)"
 fi
 
-# 3. If no stdin/--text was provided, verify whether simulated Cmd+C actually updated the macOS pasteboard.
-#    If changeCount did NOT change (empty selection or Accessibility permission not granted),
-#    do NOT auto-send stale clipboard content to the LLM — pass needsConfirm=true so the user previews first.
+# 3. If no stdin/--text was provided, capture current selection safely:
+#    - First try clicking the frontmost app's Edit -> Copy/拷贝/复制 menu item (immune to held Control+Option shortcut keys!).
+#    - If pasteboard changeCount didn't change, wait briefly for shortcut keys to release and fall back to Cmd+C.
+#    - If changeCount STILL did not change (Accessibility denied or nothing selected), NEVER auto-send old clipboard text.
 if [[ -z "$TEXT" ]]; then
   BEFORE_COUNT="$(get_pasteboard_change_count)"
-  /usr/bin/osascript -e 'tell application "System Events" to keystroke "c" using command down' 2>/dev/null || true
-  /bin/sleep 0.16
-  AFTER_COUNT="$(get_pasteboard_change_count)"
-  TEXT="$(/usr/bin/pbpaste 2>/dev/null || true)"
+  COPY_ERR=""
+  COPIED=0
 
-  if [[ -n "$BEFORE_COUNT" && -n "$AFTER_COUNT" && "$BEFORE_COUNT" != "$AFTER_COUNT" ]]; then
+  # Step 3a: Menu-bar Copy (works even while user is still releasing Ctrl+Opt shortcut keys)
+  MENU_OUT="$(/usr/bin/osascript -e '
+    tell application "System Events"
+      set frontProc to first application process whose frontmost is true
+      set mb to menu bar 1 of frontProc
+      repeat with editMenuName in {"编辑", "Edit"}
+        if exists menu bar item editMenuName of mb then
+          set m to menu 1 of menu bar item editMenuName of mb
+          repeat with copyName in {"复制", "拷贝", "Copy"}
+            if exists menu item copyName of m then
+              if enabled of menu item copyName of m is true then
+                click menu item copyName of m
+                return "CLICKED"
+              end if
+            end if
+          end repeat
+        end if
+      end repeat
+    end tell
+    return "NOT_FOUND"
+  ' 2>&1 || true)"
+
+  if [[ "$MENU_OUT" == *"CLICKED"* ]]; then
+    if wait_for_pasteboard_change "$BEFORE_COUNT" 6; then
+      COPIED=1
+    fi
+  elif [[ "$MENU_OUT" =~ assistive|not\ allowed|不允许|1002|-10004|-25211 ]]; then
+    COPY_ERR="$MENU_OUT"
+  fi
+
+  # Step 3b: Fallback to Cmd+C after brief delay for shortcut modifier release
+  if [[ "$COPIED" -eq 0 && -z "$COPY_ERR" ]]; then
+    /bin/sleep 0.15
+    KEY_OUT="$(/usr/bin/osascript -e 'tell application "System Events" to keystroke "c" using command down' 2>&1 || true)"
+    if [[ "$KEY_OUT" =~ assistive|not\ allowed|不允许|1002|-10004|-25211 ]]; then
+      COPY_ERR="$KEY_OUT"
+    elif wait_for_pasteboard_change "$BEFORE_COUNT" 7; then
+      COPIED=1
+    fi
+  fi
+
+  TEXT="$(read_pasteboard_utf8)"
+
+  if [[ "$COPIED" -eq 1 && -n "${TEXT//[$' \t\r\n']/}" ]]; then
     CAPTURE_STATUS="captured"
     NEEDS_CONFIRM=0
+  elif [[ -n "$COPY_ERR" ]]; then
+    CAPTURE_STATUS="accessibility_denied"
+    NEEDS_CONFIRM=1
   else
     CAPTURE_STATUS="clipboard_unchanged"
     NEEDS_CONFIRM=1
@@ -99,6 +178,8 @@ SESSION_URL="$("$NODE_BIN" -e '
 
 if [[ -z "$SESSION_URL" ]]; then
   SESSION_URL="${API_BASE}/dialog.html?quick=manual&mode=${MODE}&auto=0"
+elif [[ "$NEEDS_CONFIRM" -eq 1 && "$SESSION_URL" != *"auto=0"* ]]; then
+  SESSION_URL="${SESSION_URL}&auto=0"
 fi
 
 POPUP_TITLE="InkPulse 翻译浮窗"

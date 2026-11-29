@@ -495,7 +495,11 @@
             contextBefore: '',
             contextAfter: ''
           };
-          state.needsSourceConfirm = Boolean(data.needsConfirm || data.captureStatus === 'clipboard_unchanged');
+          state.needsSourceConfirm = Boolean(
+            data.needsConfirm ||
+              data.captureStatus === 'clipboard_unchanged' ||
+              data.captureStatus === 'accessibility_denied'
+          );
           if (!Util.getQueryParam('mode') && data.mode) {
             state.activeMode = data.mode;
           }
@@ -520,9 +524,15 @@
 
       if (state.needsSourceConfirm || !state.snapshot.text) {
         els.quickSourceInput.value = state.snapshot.text || '';
-        els.quickSourceLabel.textContent = state.snapshot.text
-          ? '未检测到新选区（可能未划词或未开启辅助功能），以下是剪贴板已有内容，确认后再发送：'
-          : '粘贴或输入待处理文本（如从 WPS PDF 复制的段落）：';
+        if (state.snapshot.captureStatus === 'accessibility_denied') {
+          els.quickSourceLabel.textContent = state.snapshot.text
+            ? '未获「辅助功能」权限，无法自动复制 PDF 选区（可先按 ⌘+C 再按快捷键，或在系统设置→辅助功能授权）。下方为剪贴板已有内容，确认后再处理：'
+            : '未获「辅助功能」权限：请先按 ⌘+C 复制文字，再按 ⌘+V 粘贴到下方：';
+        } else {
+          els.quickSourceLabel.textContent = state.snapshot.text
+            ? '未检测到新选区（可能未划词或未开启辅助功能），以下是剪贴板已有内容，确认后再发送：'
+            : '粘贴或输入待处理文本（如从 WPS PDF 复制的段落）：';
+        }
         els.quickSourceBox.classList.remove('hidden');
         els.quickSourceInput.focus();
       }

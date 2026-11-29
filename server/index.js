@@ -254,7 +254,11 @@ function createQuickSessionStore() {
       prune();
       const id = crypto.randomBytes(8).toString('hex');
       const captureStatus = String(payload.captureStatus || 'captured');
-      const needsConfirm = Boolean(payload.needsConfirm || captureStatus === 'clipboard_unchanged');
+      const needsConfirm = Boolean(
+        payload.needsConfirm ||
+          captureStatus === 'clipboard_unchanged' ||
+          captureStatus === 'accessibility_denied'
+      );
       const record = {
         id,
         text: String(payload.text || ''),
