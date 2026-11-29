@@ -2,6 +2,28 @@
 
 本项目遵循 [Semantic Versioning](https://semver.org/lang/zh-CN/) 规范。
 
+## [1.1.0] - 2026-11-29
+
+### Security
+
+- **会话令牌鉴权与来源校验**：移除 `Access-Control-Allow-Origin: *`，校验 `Host`（仅限 loopback）、`Origin` 与 `Sec-Fetch-Site`，增加 `X-Frame-Options: DENY` 和 `frame-ancestors 'none'`；每次启动生成 32 字节随机令牌 `X-InkPulse-Token`（自动注入本地 HTML 页面并写入 `0600` 权限 `.session-token` 供划词脚本使用），`/api/health` 不再暴露模型与配置状态。
+- **凭据按服务商域名绑定**：`/api/chat` 严格仅使用已保存配置，不再接受请求体覆盖目标地址或密钥；`/api/test`、`/api/models` 切换不同 Origin 时绝不转发已保存的 `apiKey` 或敏感请求头；`/api/config` 更换服务商域名且未填新密钥时自动清空旧密钥。
+- **敏感自定义请求头脱敏**：`GET /api/config` 自动识别并脱敏 `Authorization`、`X-Org-Token`、`X-Api-Key` 等敏感自定义请求头；同源保存时保留原值，跨源时禁止携带。
+
+### Fixed
+
+- **防串写文档/幻灯片写回保护**：Writer 写回前严格校验 `FullName` / `Name` / `Path` 与原区间文本，移除退回当前选区的危险兜底；PPT 绑定 `FullName` / `Name`、`SlideID` / `SlideIndex`、`Shape.Id` / `Name` 并在替换和插入下方前复验原文，避免切文档、切页或同名文本框误覆盖。
+- **不完整生成检测与续写**：流式与非流式代理检查 `finish_reason`（`length` / `max_tokens` / `content_filter`）及 `[DONE]` 结束标记；异常截断或断流触发 `event: incomplete` 而非 `done`，界面阻止误写回并提供「继续生成」（支持 `continueFrom` 续写）、「重新生成」与「仍要使用」显式确认。
+- **划词剪贴板变更校验**：`scripts/quick-trigger.sh` 通过 `NSPasteboard.changeCount` 校验模拟 `⌘+C` 是否真的更新了剪贴板；未更新时标记 `needsConfirm=true` 与 `auto=0`，先弹出预览确认再发送，防止把旧剪贴板内容误发给大模型。
+- **长文本 Diff 内存硬上限与按需渲染**：`addon/js/diff.js` 对 token 级与行级 DP 矩阵统一施加 `MAX_DP_CELLS = 1,000,000`（约 4 MB）硬上限，超限时退化为 O(N+M) 无损线性对比；`dialog.js` 消除同帧重复计算、增加 80ms 流式节流，并仅在「差异对比」视图激活时计算 Diff。
+
+### Added
+
+- **首次使用引导检查清单**：`settings.html` 新增 4 步可检查配置清单（服务健康、接口配置、连通性测试、WPS 重启与 PDF 快捷键/辅助功能）。
+- **生成前原文预览**：弹窗在触发生成前直接展示捕获的原文内容、来源与当前模型，方便先确认再生成。
+- **macOS 原生 CI 编译检查**：GitHub Actions 新增 `macos-latest` 任务，编译校验 `launchd-bridge.c`、`wpsai-popup.swift`、Shell 语法并运行 macOS 测试。
+- **回归测试扩展**：测试套件由 11 项扩充至 14 项，覆盖密钥转发防护、敏感头脱敏、Writer/PPT 切文档与同名框防串写、断流/长度截断检测、2,500 行长文 Diff 性能与剪贴板未更新保护。
+
 ## [1.0.0] - 2026-11-29
 
 ### Added

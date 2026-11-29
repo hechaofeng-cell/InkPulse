@@ -3,6 +3,7 @@
 
   const Util = global.WpsAiUtil;
   const Prompts = global.WpsAiPrompts;
+  const STORAGE_KEY_ONBOARDING = 'inkpulse.onboarding.v1';
 
   const state = {
     fromDialog: false,
@@ -10,7 +11,12 @@
     isDemo: false,
     quickSessionId: '',
     hasSavedKey: false,
-    clearApiKeyFlag: false
+    savedOrigin: '',
+    savedMaskedKey: '',
+    clearApiKeyFlag: false,
+    serverHealthy: false,
+    connectionVerified: false,
+    systemStepDone: false
   };
 
   const els = {};
@@ -19,6 +25,16 @@
     els.btnBackDialog = document.getElementById('btnBackDialog');
     els.settingsAlert = document.getElementById('settingsAlert');
     els.settingsAlertMsg = document.getElementById('settingsAlertMsg');
+    els.onboardingBox = document.getElementById('onboardingBox');
+    els.onboardingProgress = document.getElementById('onboardingProgress');
+    els.stepServer = document.getElementById('stepServer');
+    els.stepServerDesc = document.getElementById('stepServerDesc');
+    els.stepConfig = document.getElementById('stepConfig');
+    els.stepConfigDesc = document.getElementById('stepConfigDesc');
+    els.stepTest = document.getElementById('stepTest');
+    els.stepTestDesc = document.getElementById('stepTestDesc');
+    els.stepSystem = document.getElementById('stepSystem');
+    els.chkStepSystemDone = document.getElementById('chkStepSystemDone');
     els.templateChips = document.getElementById('templateChips');
     els.apiUrlInput = document.getElementById('apiUrlInput');
     els.resolvedEndpointHint = document.getElementById('resolvedEndpointHint');
@@ -37,6 +53,7 @@
     els.autoRunOnOpen = document.getElementById('autoRunOnOpen');
     els.systemPromptInput = document.getElementById('systemPromptInput');
     els.customHeadersInput = document.getElementById('customHeadersInput');
+    els.customHeadersHint = document.getElementById('customHeadersHint');
     els.btnTestConn = document.getElementById('btnTestConn');
     els.testStatus = document.getElementById('testStatus');
     els.btnClose = document.getElementById('btnClose');
@@ -52,10 +69,102 @@
     els.settingsAlert.className = 'alert hidden';
   }
 
+  function parseOrigin(rawUrl) {
+    try {
+      const parsed = new URL(String(rawUrl || '').trim());
+      if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return '';
+      return parsed.origin.toLowerCase();
+    } catch (_) {
+      return '';
+    }
+  }
+
+  function loadOnboardingPrefs() {
+    const saved = Util.storageGetJson(STORAGE_KEY_ONBOARDING);
+    if (saved && typeof saved === 'object') {
+      state.connectionVerified = Boolean(saved.connectionVerified);
+      state.systemStepDone = Boolean(saved.systemStepDone);
+    }
+    els.chkStepSystemDone.checked = state.systemStepDone;
+  }
+
+  function saveOnboardingPrefs() {
+    Util.storageSet(STORAGE_KEY_ONBOARDING, {
+      connectionVerified: state.connectionVerified,
+      systemStepDone: state.systemStepDone
+    });
+  }
+
+  function isLocalEndpoint(url) {
+    return /^https?:\/\/(127\.0\.0\.1|localhost|\[::1\])(?::\d+)?(\/|$)/i.test(String(url || '').trim());
+  }
+
+  function updateChecklistUi(autoExpandIfIncomplete = false) {
+    const url = els.apiUrlInput.value.trim();
+    const model = els.modelInput.value.trim();
+    const currentOrigin = parseOrigin(url);
+    const sameOriginAsSaved = Boolean(currentOrigin && state.savedOrigin && currentOrigin === state.savedOrigin);
+    const hasKeyReady =
+      Boolean(els.apiKeyInput.value.trim()) ||
+      (state.hasSavedKey && !state.clearApiKeyFlag && sameOriginAsSaved) ||
+      isLocalEndpoint(url);
+    const configReady = Boolean(currentOrigin && model && hasKeyReady);
+
+    const setStep = (el, idx, done) => {
+      el.classList.toggle('done', done);
+      const icon = el.querySelector('.checklist-icon');
+      if (icon) icon.textContent = done ? '✓' : String(idx);
+    };
+
+    setStep(els.stepServer, 1, state.serverHealthy);
+    setStep(els.stepConfig, 2, configReady);
+    setStep(els.stepTest, 3, state.connectionVerified);
+    setStep(els.stepSystem, 4, state.systemStepDone);
+
+    const doneCount = [state.serverHealthy, configReady, state.connectionVerified, state.systemStepDone].filter(
+      Boolean
+    ).length;
+
+    els.onboardingProgress.textContent = `${doneCount} / 4 已完成`;
+    els.onboardingProgress.className = doneCount === 4 ? 'badge' : 'badge badge-info';
+    els.stepConfigDesc.textContent = configReady
+      ? `已配置模型 ${model}（${currentOrigin}）。`
+      : '请填写 API URL、模型名称与 API Key（本地 Ollama 可留空）。';
+    els.stepTestDesc.textContent = state.connectionVerified
+      ? '已通过连通性验证，可随时在 WPS 中使用。'
+      : '点击左下角「测试连接」确认接口鉴权与所选模型均可正常响应。';
+
+    if (autoExpandIfIncomplete && doneCount < 4) {
+      els.onboardingBox.open = true;
+    }
+  }
+
+  function updateOriginBindingHint() {
+    const currentOrigin = parseOrigin(els.apiUrlInput.value);
+    if (state.hasSavedKey && !state.clearApiKeyFlag && state.savedOrigin && currentOrigin && currentOrigin !== state.savedOrigin) {
+      els.keyStatusHint.textContent = `已切换至新服务商（${currentOrigin}）：出于安全保护，原地址保存的密钥不会转发到新地址，请填写新地址对应的 API Key。`;
+      els.apiKeyInput.placeholder = '请输入新服务商的 API Key（本地 Ollama 可留空）';
+      return;
+    }
+    if (state.hasSavedKey && !state.clearApiKeyFlag) {
+      els.apiKeyInput.placeholder = `已保存：${state.savedMaskedKey}（留空则保持不变）`;
+      els.keyStatusHint.textContent = `当前已保存密钥 ${state.savedMaskedKey}（绑定到 ${state.savedOrigin || '当前地址'}），输入新密钥将覆盖原值。`;
+    } else if (state.clearApiKeyFlag) {
+      els.apiKeyInput.placeholder = '已标记清除，点击「保存设置」生效';
+      els.keyStatusHint.textContent = '已标记清除原 API Key，点击「保存设置」后生效。';
+    } else {
+      els.apiKeyInput.placeholder = '请输入 sk-...（本地 Ollama 等免鉴权接口可留空）';
+      els.keyStatusHint.textContent = '当前尚未保存 API Key。';
+    }
+  }
+
   function previewEndpoint(rawUrl) {
     const input = String(rawUrl || '').trim();
     if (!input) {
-      els.resolvedEndpointHint.textContent = '支持填写 Base URL（自动补全 /chat/completions）或完整请求 URL（加 #raw 可强制按原地址请求）';
+      els.resolvedEndpointHint.textContent =
+        '支持填写 Base URL（自动补全 /chat/completions）或完整请求 URL（加 #raw 可强制按原地址请求）';
+      updateOriginBindingHint();
+      updateChecklistUi(false);
       return;
     }
     try {
@@ -63,22 +172,24 @@
       if (parsed.hash === '#raw') {
         parsed.hash = '';
         els.resolvedEndpointHint.textContent = `实际请求地址（原样）：${parsed.toString()}`;
-        return;
-      }
-      const p = parsed.pathname.replace(/\/+$/, '');
-      if (/\/chat\/completions$/i.test(p) || /\/completions$/i.test(p)) {
-        parsed.pathname = p;
-      } else if (/\/v\d+[a-z0-9_-]*$/i.test(p) || /\/openai$/i.test(p)) {
-        parsed.pathname = `${p}/chat/completions`;
-      } else if (!p || p === '/') {
-        parsed.pathname = '/v1/chat/completions';
       } else {
-        parsed.pathname = `${p}/chat/completions`;
+        const p = parsed.pathname.replace(/\/+$/, '');
+        if (/\/chat\/completions$/i.test(p) || /\/completions$/i.test(p)) {
+          parsed.pathname = p;
+        } else if (/\/v\d+[a-z0-9_-]*$/i.test(p) || /\/openai$/i.test(p)) {
+          parsed.pathname = `${p}/chat/completions`;
+        } else if (!p || p === '/') {
+          parsed.pathname = '/v1/chat/completions';
+        } else {
+          parsed.pathname = `${p}/chat/completions`;
+        }
+        els.resolvedEndpointHint.textContent = `实际请求地址：${parsed.toString()}`;
       }
-      els.resolvedEndpointHint.textContent = `实际请求地址：${parsed.toString()}`;
     } catch (_) {
       els.resolvedEndpointHint.textContent = '请输入以 http:// 或 https:// 开头的有效地址';
     }
+    updateOriginBindingHint();
+    updateChecklistUi(false);
   }
 
   function renderTemplates() {
@@ -149,9 +260,33 @@
     global.location.href = `dialog.html?mode=${mode}&auto=1${demo}${quick}`;
   }
 
+  async function checkHealth() {
+    try {
+      const resp = await fetch(`${Util.getApiBase()}/api/health`, { cache: 'no-store' });
+      const data = await resp.json();
+      state.serverHealthy = Boolean(resp.ok && data.ok);
+      els.stepServerDesc.textContent = state.serverHealthy
+        ? `本地服务正常（v${data.version || '1.1.0'} · ${data.onDemand ? 'launchd 按需唤醒模式' : '手动前台模式'}）。`
+        : '本地服务响应异常，请检查端口或日志。';
+    } catch (_) {
+      state.serverHealthy = false;
+      els.stepServerDesc.textContent = '无法连接本地代理服务，请先运行 npm run install-mac 或 npm start。';
+    }
+    updateChecklistUi(false);
+  }
+
   async function loadCurrentConfig() {
-    const resp = await fetch(`${Util.getApiBase()}/api/config`, { cache: 'no-store' });
-    if (!resp.ok) throw new Error(`读取配置失败 (HTTP ${resp.status})`);
+    const resp = await Util.apiFetch('/api/config', { cache: 'no-store' });
+    if (!resp.ok) {
+      let msg = `读取配置失败 (HTTP ${resp.status})`;
+      try {
+        const err = await resp.json();
+        if (err && err.error) msg = err.error;
+      } catch (_) {
+        // ignore
+      }
+      throw new Error(msg);
+    }
     const cfg = await resp.json();
 
     els.apiUrlInput.value = cfg.apiUrl || '';
@@ -168,19 +303,20 @@
         ? JSON.stringify(cfg.customHeaders)
         : '';
 
+    if (cfg.hasSensitiveCustomHeaders && Array.isArray(cfg.sensitiveHeaderNames)) {
+      els.customHeadersHint.textContent = `敏感请求头（${cfg.sensitiveHeaderNames.join('、')}）已脱敏展示；保持原脱敏值不变且不更换服务地址时，保存将保留原值。`;
+    } else {
+      els.customHeadersHint.textContent = '如需企业网关鉴权头，可在此填入 JSON；含 Token/Key/Auth 等字段名将自动脱敏保存。';
+    }
+
     state.hasSavedKey = Boolean(cfg.hasApiKey);
+    state.savedMaskedKey = cfg.maskedApiKey || '';
+    state.savedOrigin = cfg.apiOrigin || parseOrigin(cfg.apiUrl);
     state.clearApiKeyFlag = false;
     els.btnClearKey.classList.toggle('hidden', !state.hasSavedKey);
 
-    if (state.hasSavedKey) {
-      els.apiKeyInput.placeholder = `已保存：${cfg.maskedApiKey}（留空则保持不变）`;
-      els.keyStatusHint.textContent = `当前已保存密钥 ${cfg.maskedApiKey}，输入新密钥将覆盖原值。`;
-    } else {
-      els.apiKeyInput.placeholder = '请输入 sk-...（本地 Ollama 等免鉴权接口可留空）';
-      els.keyStatusHint.textContent = '当前尚未保存 API Key。';
-    }
-
     previewEndpoint(cfg.apiUrl);
+    updateChecklistUi(true);
   }
 
   async function handleSave() {
@@ -206,7 +342,7 @@
 
     els.btnSave.disabled = true;
     try {
-      const resp = await fetch(`${Util.getApiBase()}/api/config`, {
+      const resp = await Util.apiFetch('/api/config', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload)
@@ -223,7 +359,7 @@
 
       els.apiKeyInput.value = '';
       await loadCurrentConfig();
-      showAlert('设置已保存！现在可以在 WPS 中直接选中文本体验 AI 改写。', 'success');
+      showAlert('设置已保存！现在可以在 WPS 中直接选中文本体验 InkPulse。', 'success');
     } catch (err) {
       showAlert(err.message || '保存配置失败', 'error');
     } finally {
@@ -247,6 +383,7 @@
       chip.addEventListener('click', () => {
         els.modelInput.value = modelId;
         els.modelInput.focus();
+        updateChecklistUi(false);
       });
       els.modelChips.appendChild(chip);
     }
@@ -270,7 +407,7 @@
     els.btnFetchModels.disabled = true;
     els.btnFetchModels.textContent = '拉取中…';
     try {
-      const resp = await fetch(`${Util.getApiBase()}/api/models`, {
+      const resp = await Util.apiFetch('/api/models', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload)
@@ -304,7 +441,7 @@
     els.testStatus.innerHTML = '<span class="spinner"></span><span>正在测试连通性…</span>';
 
     try {
-      const resp = await fetch(`${Util.getApiBase()}/api/test`, {
+      const resp = await Util.apiFetch('/api/test', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload)
@@ -322,6 +459,9 @@
         showAlert(data.error || `测试失败 (HTTP ${resp.status})`, 'error');
         return;
       }
+      state.connectionVerified = true;
+      saveOnboardingPrefs();
+      updateChecklistUi(false);
       els.testStatus.textContent = `✓ 连接成功 (${data.elapsedMs}ms)`;
       showAlert(
         `连接成功！模型 ${data.model} 在 ${data.elapsedMs}ms 内返回：“${data.reply || 'OK'}”`,
@@ -337,8 +477,16 @@
 
   function bindEvents() {
     els.apiUrlInput.addEventListener('input', () => previewEndpoint(els.apiUrlInput.value));
+    els.apiKeyInput.addEventListener('input', () => updateChecklistUi(false));
+    els.modelInput.addEventListener('input', () => updateChecklistUi(false));
     els.temperatureInput.addEventListener('input', () => {
       els.temperatureVal.textContent = els.temperatureInput.value;
+    });
+
+    els.chkStepSystemDone.addEventListener('change', () => {
+      state.systemStepDone = els.chkStepSystemDone.checked;
+      saveOnboardingPrefs();
+      updateChecklistUi(false);
     });
 
     els.btnToggleKey.addEventListener('click', () => {
@@ -350,9 +498,9 @@
     els.btnClearKey.addEventListener('click', () => {
       state.clearApiKeyFlag = true;
       els.apiKeyInput.value = '';
-      els.apiKeyInput.placeholder = '已标记清除，点击「保存设置」生效';
-      els.keyStatusHint.textContent = '已标记清除原 API Key，点击「保存设置」后生效。';
       els.btnClearKey.classList.add('hidden');
+      updateOriginBindingHint();
+      updateChecklistUi(false);
     });
 
     els.btnFetchModels.addEventListener('click', handleFetchModels);
@@ -377,6 +525,7 @@
 
   async function init() {
     bindElements();
+    loadOnboardingPrefs();
     renderTemplates();
     bindEvents();
 
@@ -389,6 +538,8 @@
       els.btnBackDialog.classList.remove('hidden');
       els.btnSave.textContent = '保存并返回改写';
     }
+
+    await checkHealth();
 
     try {
       await loadCurrentConfig();

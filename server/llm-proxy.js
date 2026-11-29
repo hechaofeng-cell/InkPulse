@@ -65,7 +65,7 @@ function formatNetworkError(err, timeoutMs) {
   return `无法连接大模型接口：${causeCode}${detail}`;
 }
 
-function buildMessages({ text, instruction, systemPrompt, contextBefore, contextAfter }) {
+function buildMessages({ text, instruction, systemPrompt, contextBefore, contextAfter, continueFrom }) {
   const sys =
     (systemPrompt || '').trim() ||
     '你是一位资深的中文文字编辑与写作专家。请严格按照用户的改写要求修改原文，直接输出修改后的正文内容本身，不要添加任何开场白、解释说明、引号或 Markdown 代码块包裹；保持原文的段落换行结构。';
@@ -84,10 +84,21 @@ function buildMessages({ text, instruction, systemPrompt, contextBefore, context
   parts.push(`【待修改原文】\n${text}`);
   parts.push('请直接输出修改后的最终文本，不要包含任何多余解释：');
 
-  return [
+  const messages = [
     { role: 'system', content: sys },
     { role: 'user', content: parts.join('\n\n') }
   ];
+
+  const partial = typeof continueFrom === 'string' ? continueFrom : '';
+  if (partial) {
+    messages.push({ role: 'assistant', content: partial });
+    messages.push({
+      role: 'user',
+      content: '上一段输出尚未完成，请紧接最后一个字继续输出剩余内容，不要重复已输出的部分，也不要添加任何额外说明。'
+    });
+  }
+
+  return messages;
 }
 
 function extractErrorMessage(status, rawBody) {
@@ -111,6 +122,44 @@ function extractErrorMessage(status, rawBody) {
 function sendSseEvent(res, eventName, payload) {
   if (res.writableEnded) return;
   res.write(`event: ${eventName}\ndata: ${JSON.stringify(payload)}\n\n`);
+}
+
+function evaluateCompletionStatus({ finishReason, sawDoneMarker, isStreaming }) {
+  const normalizedReason = finishReason ? String(finishReason).trim().toLowerCase() : '';
+
+  if (normalizedReason === 'length' || normalizedReason === 'max_tokens') {
+    return {
+      complete: false,
+      reason: 'length',
+      finishReason: normalizedReason,
+      message: '结果不完整：模型输出达到最大 Token 限制而提前停止。可点击「继续生成」补全剩余内容，或在设置中调大最大输出 Token。'
+    };
+  }
+
+  if (normalizedReason === 'content_filter') {
+    return {
+      complete: false,
+      reason: 'content_filter',
+      finishReason: normalizedReason,
+      message: '结果不完整：模型触发了内容安全过滤而中止输出，请检查后重试或调整表述。'
+    };
+  }
+
+  if (isStreaming && !sawDoneMarker && !normalizedReason) {
+    return {
+      complete: false,
+      reason: 'stream_truncated',
+      finishReason: '',
+      message: '结果不完整：上游流式连接提前中断（未收到结束标记或 finish_reason）。建议点击「继续生成」或「重新生成」。'
+    };
+  }
+
+  return {
+    complete: true,
+    reason: 'complete',
+    finishReason: normalizedReason || 'stop',
+    message: ''
+  };
 }
 
 /**
@@ -142,7 +191,11 @@ async function fetchModels({ config, overrides }) {
 
     if (!upstream.ok) {
       const errText = await upstream.text().catch(() => '');
-      throw new Error(extractErrorMessage(upstream.status, errText));
+      let msg = extractErrorMessage(upstream.status, errText);
+      if ((upstream.status === 401 || upstream.status === 403) && overrides && overrides._credentialBlockedCrossOrigin) {
+        msg += '（出于安全保护，切换服务地址后不会自动携带旧地址保存的 API Key，请重新填写新地址对应的密钥）';
+      }
+      throw new Error(msg);
     }
 
     const data = await upstream.json();
@@ -182,8 +235,10 @@ async function fetchModels({ config, overrides }) {
 }
 
 /**
- * Streams a rewrite request to a custom OpenAI-compatible LLM endpoint and forwards
- * normalized SSE events (`meta`, `thinking`, `delta`, `done`, `error`) to the dialog.
+ * Streams a rewrite request to the SAVED OpenAI-compatible LLM endpoint and forwards
+ * normalized SSE events (`meta`, `thinking`, `delta`, `done`, `incomplete`, `error`) to the dialog.
+ * Security: `/api/chat` strictly uses persisted `config.apiUrl`, `config.apiKey`, and `config.customHeaders`
+ * and never accepts per-request endpoint or credential redirection.
  */
 async function streamRewrite({ req, res, config, payload }) {
   const text = String(payload.text || '');
@@ -195,7 +250,7 @@ async function streamRewrite({ req, res, config, payload }) {
 
   let endpoint;
   try {
-    endpoint = normalizeChatEndpoint(payload.apiUrl || config.apiUrl);
+    endpoint = normalizeChatEndpoint(config.apiUrl);
   } catch (err) {
     res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
     res.end(JSON.stringify({ error: err.message }));
@@ -204,16 +259,17 @@ async function streamRewrite({ req, res, config, payload }) {
 
   const effectiveConfig = {
     ...config,
-    apiUrl: payload.apiUrl || config.apiUrl,
-    apiKey: payload.apiKey !== undefined ? payload.apiKey : config.apiKey,
+    apiUrl: config.apiUrl,
+    apiKey: config.apiKey,
+    customHeaders: config.customHeaders,
     model: (payload.model || config.model || '').trim(),
     temperature:
       typeof payload.temperature === 'number' && Number.isFinite(payload.temperature)
-        ? payload.temperature
+        ? Math.min(2, Math.max(0, payload.temperature))
         : config.temperature,
     maxTokens:
       typeof payload.maxTokens === 'number' && Number.isFinite(payload.maxTokens)
-        ? payload.maxTokens
+        ? Math.min(32768, Math.max(64, Math.round(payload.maxTokens)))
         : config.maxTokens,
     systemPrompt: payload.systemPrompt || config.systemPrompt
   };
@@ -256,7 +312,8 @@ async function streamRewrite({ req, res, config, payload }) {
       instruction: payload.instruction,
       systemPrompt: effectiveConfig.systemPrompt,
       contextBefore: payload.contextBefore,
-      contextAfter: payload.contextAfter
+      contextAfter: payload.contextAfter,
+      continueFrom: payload.continueFrom
     }),
     temperature: effectiveConfig.temperature,
     max_tokens: effectiveConfig.maxTokens,
@@ -291,9 +348,10 @@ async function streamRewrite({ req, res, config, payload }) {
     // Some custom gateways ignore `stream: true` and return plain application/json
     if (contentType.includes('application/json') || !upstream.body) {
       const data = await upstream.json();
+      const firstChoice = data?.choices?.[0] || {};
       const fullContent =
-        data?.choices?.[0]?.message?.content ??
-        data?.choices?.[0]?.text ??
+        firstChoice?.message?.content ??
+        firstChoice?.text ??
         data?.output?.text ??
         '';
       if (!fullContent) {
@@ -302,11 +360,28 @@ async function streamRewrite({ req, res, config, payload }) {
         return;
       }
       sendSseEvent(res, 'delta', { content: fullContent });
-      sendSseEvent(res, 'done', {
-        content: fullContent,
-        elapsedMs: Date.now() - startedAt,
-        model: data?.model || effectiveConfig.model
+      const completion = evaluateCompletionStatus({
+        finishReason: firstChoice?.finish_reason || data?.finish_reason || null,
+        sawDoneMarker: true,
+        isStreaming: false
       });
+      if (completion.complete) {
+        sendSseEvent(res, 'done', {
+          content: fullContent,
+          elapsedMs: Date.now() - startedAt,
+          model: data?.model || effectiveConfig.model,
+          finishReason: completion.finishReason
+        });
+      } else {
+        sendSseEvent(res, 'incomplete', {
+          content: fullContent,
+          elapsedMs: Date.now() - startedAt,
+          model: data?.model || effectiveConfig.model,
+          finishReason: completion.finishReason,
+          reason: completion.reason,
+          message: completion.message
+        });
+      }
       res.end();
       return;
     }
@@ -317,6 +392,58 @@ async function streamRewrite({ req, res, config, payload }) {
     let accumulated = '';
     let resolvedModel = effectiveConfig.model;
     let sentThinkingHint = false;
+    let finishReason = null;
+    let sawDoneMarker = false;
+
+    const processDataChunk = (dataStr) => {
+      if (!dataStr) return { fatalError: null };
+      if (dataStr === '[DONE]') {
+        sawDoneMarker = true;
+        return { fatalError: null };
+      }
+
+      let parsed;
+      try {
+        parsed = JSON.parse(dataStr);
+      } catch (_) {
+        return { fatalError: null };
+      }
+
+      if (parsed?.error) {
+        const msg =
+          parsed.error.message ||
+          (typeof parsed.error === 'string' ? parsed.error : JSON.stringify(parsed.error));
+        return { fatalError: msg };
+      }
+
+      if (parsed?.model) {
+        resolvedModel = parsed.model;
+      }
+
+      const choice = parsed?.choices?.[0];
+      if (choice?.finish_reason) {
+        finishReason = choice.finish_reason;
+      }
+
+      const reasoning = choice?.delta?.reasoning_content;
+      if (reasoning && !accumulated && !sentThinkingHint) {
+        sentThinkingHint = true;
+        sendSseEvent(res, 'thinking', { active: true });
+      }
+
+      const delta =
+        choice?.delta?.content ??
+        choice?.message?.content ??
+        choice?.text ??
+        '';
+
+      if (delta) {
+        accumulated += delta;
+        sendSseEvent(res, 'delta', { content: delta });
+      }
+
+      return { fatalError: null };
+    };
 
     while (true) {
       const { value, done } = await reader.read();
@@ -331,46 +458,11 @@ async function streamRewrite({ req, res, config, payload }) {
         if (!line || line.startsWith(':')) continue;
         if (!line.startsWith('data:')) continue;
 
-        const dataStr = line.slice(5).trim();
-        if (!dataStr || dataStr === '[DONE]') {
-          continue;
-        }
-
-        let parsed;
-        try {
-          parsed = JSON.parse(dataStr);
-        } catch (_) {
-          continue;
-        }
-
-        if (parsed?.error) {
-          const msg =
-            parsed.error.message ||
-            (typeof parsed.error === 'string' ? parsed.error : JSON.stringify(parsed.error));
-          sendSseEvent(res, 'error', { message: msg });
+        const { fatalError } = processDataChunk(line.slice(5).trim());
+        if (fatalError) {
+          sendSseEvent(res, 'error', { message: fatalError });
           res.end();
           return;
-        }
-
-        if (parsed?.model) {
-          resolvedModel = parsed.model;
-        }
-
-        const reasoning = parsed?.choices?.[0]?.delta?.reasoning_content;
-        if (reasoning && !accumulated && !sentThinkingHint) {
-          sentThinkingHint = true;
-          sendSseEvent(res, 'thinking', { active: true });
-        }
-
-        const delta =
-          parsed?.choices?.[0]?.delta?.content ??
-          parsed?.choices?.[0]?.message?.content ??
-          parsed?.choices?.[0]?.text ??
-          '';
-
-        if (delta) {
-          accumulated += delta;
-          sendSseEvent(res, 'delta', { content: delta });
         }
       }
     }
@@ -378,21 +470,11 @@ async function streamRewrite({ req, res, config, payload }) {
     // Flush any remaining buffered JSON line if upstream omitted trailing newline
     const tail = buffer.trim();
     if (tail.startsWith('data:')) {
-      const dataStr = tail.slice(5).trim();
-      if (dataStr && dataStr !== '[DONE]') {
-        try {
-          const parsed = JSON.parse(dataStr);
-          const delta =
-            parsed?.choices?.[0]?.delta?.content ??
-            parsed?.choices?.[0]?.message?.content ??
-            '';
-          if (delta) {
-            accumulated += delta;
-            sendSseEvent(res, 'delta', { content: delta });
-          }
-        } catch (_) {
-          // ignore trailing partial chunk
-        }
+      const { fatalError } = processDataChunk(tail.slice(5).trim());
+      if (fatalError) {
+        sendSseEvent(res, 'error', { message: fatalError });
+        res.end();
+        return;
       }
     }
 
@@ -401,11 +483,28 @@ async function streamRewrite({ req, res, config, payload }) {
         message: '未从模型收到有效文本内容，请确认该模型支持 Chat Completions 接口'
       });
     } else {
-      sendSseEvent(res, 'done', {
-        content: accumulated,
-        elapsedMs: Date.now() - startedAt,
-        model: resolvedModel
+      const completion = evaluateCompletionStatus({
+        finishReason,
+        sawDoneMarker,
+        isStreaming: true
       });
+      if (completion.complete) {
+        sendSseEvent(res, 'done', {
+          content: accumulated,
+          elapsedMs: Date.now() - startedAt,
+          model: resolvedModel,
+          finishReason: completion.finishReason
+        });
+      } else {
+        sendSseEvent(res, 'incomplete', {
+          content: accumulated,
+          elapsedMs: Date.now() - startedAt,
+          model: resolvedModel,
+          finishReason: completion.finishReason,
+          reason: completion.reason,
+          message: completion.message
+        });
+      }
     }
     res.end();
   } catch (err) {
@@ -453,7 +552,10 @@ async function testConnection({ config, overrides }) {
 
     if (!upstream.ok) {
       const errText = await upstream.text().catch(() => '');
-      const baseErr = extractErrorMessage(upstream.status, errText);
+      let baseErr = extractErrorMessage(upstream.status, errText);
+      if ((upstream.status === 401 || upstream.status === 403) && overrides && overrides._credentialBlockedCrossOrigin) {
+        baseErr += '（出于安全保护，切换服务地址后不会自动携带旧地址保存的 API Key，请重新填写新地址对应的密钥）';
+      }
 
       // If inference returned 429 / 404 / 400 (model rate-limited or invalid model ID),
       // probe GET /models to tell the user clearly if their URL & Key actually work and list usable models!
@@ -514,6 +616,7 @@ async function testConnection({ config, overrides }) {
 module.exports = {
   buildAuthHeaders,
   buildMessages,
+  evaluateCompletionStatus,
   fetchModels,
   streamRewrite,
   testConnection

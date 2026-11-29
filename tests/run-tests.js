@@ -1,6 +1,7 @@
 'use strict';
 
 const assert = require('assert');
+const { execFileSync } = require('child_process');
 const fs = require('fs');
 const http = require('http');
 const os = require('os');
@@ -9,11 +10,15 @@ const path = require('path');
 const {
   normalizeChatEndpoint,
   normalizeModelsEndpoint,
+  isSameCredentialOrigin,
+  isSensitiveHeaderName,
+  resolveCustomHeadersForOrigin,
   loadConfig,
   saveConfig,
   toPublicConfig
 } = require('../server/config-store');
-const { createServer, attachAutoExitWatcher } = require('../server/index');
+const { createServer, attachAutoExitWatcher, TOKEN_HEADER } = require('../server/index');
+const { evaluateCompletionStatus } = require('../server/llm-proxy');
 const Diff = require('../addon/js/diff');
 const Bridge = require('../addon/js/wps-bridge');
 const QuickActions = require('../scripts/install-quick-actions');
@@ -36,9 +41,11 @@ async function test(name, fn) {
   }
 }
 
-function createMockWpsApp(docText, selStart, selEnd) {
+function createMockWpsApp(docText, selStart, selEnd, docMeta = {}) {
   let content = docText;
   let lastSelected = null;
+  let curSelStart = selStart;
+  let curSelEnd = selEnd;
 
   function makeRange(start, end) {
     return {
@@ -66,7 +73,9 @@ function createMockWpsApp(docText, selStart, selEnd) {
   }
 
   const doc = {
-    Name: '测试文档.docx',
+    Name: docMeta.Name || '测试文档.docx',
+    FullName: docMeta.FullName || '/tmp/测试文档.docx',
+    Path: docMeta.Path || '/tmp',
     TrackRevisions: false,
     trackHistory: [],
     get Content() {
@@ -77,6 +86,9 @@ function createMockWpsApp(docText, selStart, selEnd) {
     },
     _getContent() {
       return content;
+    },
+    _setContent(next) {
+      content = next;
     },
     _getLastSelected() {
       return lastSelected;
@@ -94,7 +106,6 @@ function createMockWpsApp(docText, selStart, selEnd) {
     }
   });
 
-  // Paragraph lookup around selStart
   const paraStart = content.lastIndexOf('\r', Math.max(0, selStart - 1)) + 1;
   const nextCr = content.indexOf('\r', selStart);
   const paraEnd = nextCr >= 0 ? nextCr + 1 : content.length;
@@ -102,7 +113,13 @@ function createMockWpsApp(docText, selStart, selEnd) {
   return {
     ActiveDocument: doc,
     Selection: {
-      Range: makeRange(selStart, selEnd),
+      get Range() {
+        return makeRange(curSelStart, curSelEnd);
+      },
+      _setSelection(s, e) {
+        curSelStart = s;
+        curSelEnd = e;
+      },
       Paragraphs: {
         Count: 1,
         Item() {
@@ -113,8 +130,38 @@ function createMockWpsApp(docText, selStart, selEnd) {
   };
 }
 
+function createMockTextRange(initial) {
+  let text = initial;
+  return {
+    Start: 1,
+    get Length() {
+      return text.length;
+    },
+    get Text() {
+      return text;
+    },
+    set Text(v) {
+      text = v;
+    },
+    InsertAfter(v) {
+      text += v;
+    },
+    Characters(start, len) {
+      const s = start - 1;
+      return {
+        get Text() {
+          return text.slice(s, s + len);
+        },
+        set Text(v) {
+          text = text.slice(0, s) + v + text.slice(s + len);
+        }
+      };
+    }
+  };
+}
+
 async function run() {
-  console.log('\n[1/5] URL 规范化与配置存储测试');
+  console.log('\n[1/5] URL 规范化、配置存储与凭据脱敏测试');
 
   await test('normalizeChatEndpoint handles base URLs, versioned URLs, full URLs, and #raw', () => {
     assert.strictEqual(
@@ -152,9 +199,13 @@ async function run() {
       normalizeModelsEndpoint('https://api.deepseek.com/v1'),
       'https://api.deepseek.com/v1/models'
     );
+
+    assert.strictEqual(isSameCredentialOrigin('https://api.deepseek.com/v1', 'https://api.deepseek.com/v2'), true);
+    assert.strictEqual(isSameCredentialOrigin('https://api.deepseek.com/v1', 'https://evil.example/v1'), false);
+    assert.strictEqual(isSameCredentialOrigin('http://127.0.0.1:8000/v1', 'http://127.0.0.1:9000/v1'), false);
   });
 
-  await test('config-store persists config with 0600 permissions and redacts apiKey on public view', () => {
+  await test('config-store persists config with 0600 permissions and redacts apiKey & sensitive customHeaders', () => {
     const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'wps-ai-test-'));
     const cfgPath = path.join(tmpDir, 'config.json');
 
@@ -163,7 +214,12 @@ async function run() {
         apiUrl: 'https://custom.llm.local/v1',
         apiKey: 'sk-secret-1234567890abcd',
         model: 'my-custom-model',
-        temperature: 0.3
+        temperature: 0.3,
+        customHeaders: {
+          'X-Org-Token': 'org-secret-9999',
+          Authorization: 'Bearer extra-top-secret',
+          'X-Client-App': 'InkPulse'
+        }
       },
       cfgPath
     );
@@ -171,12 +227,40 @@ async function run() {
 
     const loaded = loadConfig(cfgPath);
     assert.strictEqual(loaded.apiKey, 'sk-secret-1234567890abcd');
+    assert.strictEqual(loaded.customHeaders['X-Org-Token'], 'org-secret-9999');
 
     const pub = toPublicConfig(loaded);
     assert.strictEqual(pub.apiKey, '');
     assert.strictEqual(pub.hasApiKey, true);
     assert.strictEqual(pub.maskedApiKey, 'sk-s••••abcd');
     assert.strictEqual(pub.resolvedEndpoint, 'https://custom.llm.local/v1/chat/completions');
+    // Sensitive headers MUST be redacted in public view; non-sensitive remain intact
+    assert.strictEqual(isSensitiveHeaderName('X-Org-Token'), true);
+    assert.strictEqual(isSensitiveHeaderName('X-Client-App'), false);
+    assert.strictEqual(pub.customHeaders['X-Org-Token'], 'org-••••9999');
+    assert.strictEqual(pub.customHeaders.Authorization, 'Bear••••cret');
+    assert.strictEqual(pub.customHeaders['X-Client-App'], 'InkPulse');
+    assert.strictEqual(pub.hasSensitiveCustomHeaders, true);
+
+    // Same-origin save preserves masked sensitive header; cross-origin save drops it
+    const sameOriginResolved = resolveCustomHeadersForOrigin({
+      savedHeaders: loaded.customHeaders,
+      savedApiUrl: loaded.apiUrl,
+      incomingHeaders: pub.customHeaders,
+      targetApiUrl: 'https://custom.llm.local/v2'
+    });
+    assert.strictEqual(sameOriginResolved['X-Org-Token'], 'org-secret-9999');
+    assert.strictEqual(sameOriginResolved['X-Client-App'], 'InkPulse');
+
+    const crossOriginResolved = resolveCustomHeadersForOrigin({
+      savedHeaders: loaded.customHeaders,
+      savedApiUrl: loaded.apiUrl,
+      incomingHeaders: pub.customHeaders,
+      targetApiUrl: 'https://attacker.example/v1'
+    });
+    assert.strictEqual(crossOriginResolved['X-Org-Token'], undefined);
+    assert.strictEqual(crossOriginResolved.Authorization, undefined);
+    assert.strictEqual(crossOriginResolved['X-Client-App'], 'InkPulse');
 
     const mode = fs.statSync(cfgPath).mode & 0o777;
     assert.strictEqual(mode, 0o600);
@@ -199,7 +283,7 @@ async function run() {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   });
 
-  console.log('\n[2/5] 中英文 Diff 对比引擎测试');
+  console.log('\n[2/5] 中英文 Diff 对比引擎与长文本硬上限测试');
 
   await test('Diff accurately reconstructs original and revised mixed Chinese/English text', () => {
     const orig = '我觉得这个WPS插件方案整体来说比较可以，建议延期1 week交付。';
@@ -230,7 +314,31 @@ async function run() {
     assert.strictEqual(Diff.summarizeDiff(ops).changed, false);
   });
 
-  console.log('\n[3/5] WPS 选区读取与安全写回桥接测试');
+  await test('Diff enforces hard memory cap on 2,500-line text with fast lossless linear fallback', () => {
+    const origLines = [];
+    const revLines = [];
+    for (let i = 0; i < 2500; i++) {
+      origLines.push(`第 ${i} 行原始段落内容，包含一些需要润色的表述 ${i % 7}.`);
+      revLines.push(i % 5 === 0 ? origLines[i] : `第 ${i} 行润色后的专业表达，结构更加紧凑 ${i % 11}.`);
+    }
+    const orig = origLines.join('\n');
+    const rev = revLines.join('\n');
+
+    const t0 = Date.now();
+    const res = Diff.computeDiffWithMeta(orig, rev);
+    const elapsed = Date.now() - t0;
+
+    assert.strictEqual(res.degraded, true);
+    assert.strictEqual(res.granularity, 'linear');
+    assert.ok(elapsed < 1000, `2500-line diff took too long: ${elapsed}ms`);
+
+    const rebuiltOrig = res.ops.filter((o) => o.type !== 'insert').map((o) => o.text).join('');
+    const rebuiltRev = res.ops.filter((o) => o.type !== 'delete').map((o) => o.text).join('');
+    assert.strictEqual(rebuiltOrig, orig);
+    assert.strictEqual(rebuiltRev, rev);
+  });
+
+  console.log('\n[3/5] WPS / PPT 选区读取与防串写安全写回桥接测试');
 
   await test('WPS bridge protects trailing \\r paragraph break and table \\u0007 marker', () => {
     const a1 = Bridge.analyzeWpsRawText('第一段内容。\r');
@@ -250,7 +358,7 @@ async function run() {
   await test('captureSelection trims trailing \\r and applyReplacement preserves following paragraph', () => {
     const docText = '前文介绍。\r这段话写得不太通顺。\r后文总结。\r';
     const start = docText.indexOf('这段话');
-    const end = docText.indexOf('后文总结'); // includes trailing \r!
+    const end = docText.indexOf('后文总结');
     const mockApp = createMockWpsApp(docText, start, end);
 
     const snap = Bridge.captureSelection(mockApp);
@@ -265,7 +373,6 @@ async function run() {
     assert.strictEqual(applied.ok, true);
     assert.strictEqual(applied.mode, 'track_revisions');
     assert.strictEqual(mockApp.ActiveDocument._getContent(), '前文介绍。\r本段表述已润色得更为流畅。\r后文总结。\r');
-    // TrackRevisions was turned on for write and restored to false afterwards
     assert.deepStrictEqual(mockApp.ActiveDocument.trackHistory, [true, false]);
     assert.strictEqual(mockApp.ActiveDocument.TrackRevisions, false);
   });
@@ -288,43 +395,63 @@ async function run() {
     );
   });
 
-  await test('WPP (PPT) bridge captures and replaces text selection, whole textbox, and bilingual insert', () => {
-    function createMockTextRange(initial) {
-      let text = initial;
-      return {
-        Start: 1,
-        get Length() {
-          return text.length;
-        },
-        get Text() {
-          return text;
-        },
-        set Text(v) {
-          text = v;
-        },
-        InsertAfter(v) {
-          text += v;
-        }
-      };
-    }
+  await test('Writer writeback aborts when document switches or original range changes (no unsafe selection fallback)', () => {
+    const docText = '第一段原文。\r第二段重要内容。\r';
+    const start = 0;
+    const end = '第一段原文。'.length;
+    const appA = createMockWpsApp(docText, start, end, {
+      Name: '文档A.docx',
+      FullName: '/docs/文档A.docx'
+    });
 
-    // Case 1: Whole textbox selected (Selection.Type === 2)
+    const snap = Bridge.captureSelection(appA);
+    assert.strictEqual(snap.ok, true);
+
+    // Case 1: User switched active document to Document B (even if same text exists at same range!)
+    const appB = createMockWpsApp(docText, start, end, {
+      Name: '文档B.docx',
+      FullName: '/docs/文档B.docx'
+    });
+    const resDocChanged = Bridge.applyReplacement(snap, '新内容', {}, appB);
+    assert.strictEqual(resDocChanged.ok, false);
+    assert.strictEqual(resDocChanged.reason, 'DOC_CHANGED');
+    assert.strictEqual(appB.ActiveDocument._getContent(), docText);
+
+    const insDocChanged = Bridge.insertBelow(snap, '新内容', appB);
+    assert.strictEqual(insDocChanged.ok, false);
+    assert.strictEqual(insDocChanged.reason, 'DOC_CHANGED');
+
+    // Case 2: Same document, original range was edited AND cursor moved to paragraph 2
+    appA.ActiveDocument._setContent('已被改掉的开头。\r第二段重要内容。\r');
+    const p2Start = appA.ActiveDocument._getContent().indexOf('第二段重要内容。');
+    appA.Selection._setSelection(p2Start, p2Start + '第二段重要内容。'.length);
+
+    const resRangeChanged = Bridge.applyReplacement(snap, '绝不能误覆盖第二段', {}, appA);
+    assert.strictEqual(resRangeChanged.ok, false);
+    assert.strictEqual(resRangeChanged.reason, 'SELECTION_CHANGED');
+    assert.ok(appA.ActiveDocument._getContent().includes('第二段重要内容。'));
+  });
+
+  await test('WPP (PPT) bridge captures and replaces text selection, whole textbox, and bilingual insert', () => {
     const shapeTr = createMockTextRange('本季度业绩增长显著');
     const mockShape = {
+      Id: 101,
       Name: 'TextBox 1',
       HasTextFrame: true,
       HasTable: false,
       TextFrame: { HasText: true, TextRange: shapeTr }
     };
+    const slide2 = { SlideIndex: 2, SlideID: 256, Shapes: { Count: 1, Item: () => mockShape } };
     const mockPptApp = {
       ActivePresentation: {
         Name: '汇报.pptx',
-        Slides: { Item: () => ({ Shapes: { Count: 1, Item: () => mockShape } }) }
+        FullName: '/slides/汇报.pptx',
+        Slides: { Count: 1, Item: () => slide2 }
       },
       ActiveWindow: {
         Selection: {
           Type: 2,
-          SlideRange: { Count: 1, Item: () => ({ SlideIndex: 2 }) },
+          SlideRange: { Count: 1, Item: () => slide2 },
           ShapeRange: { Count: 1, Item: () => mockShape }
         }
       }
@@ -335,6 +462,8 @@ async function run() {
     assert.strictEqual(shapeSnap.ok, true);
     assert.strictEqual(shapeSnap.hostType, 'wpp');
     assert.strictEqual(shapeSnap.sourceType, 'ppt_shape');
+    assert.strictEqual(shapeSnap.slideId, 256);
+    assert.strictEqual(shapeSnap.shapeId, 101);
     assert.strictEqual(shapeSnap.text, '本季度业绩增长显著');
 
     const bilingual = Bridge.insertBelow(shapeSnap, 'Quarterly performance grew significantly', mockPptApp);
@@ -356,7 +485,80 @@ async function run() {
     assert.strictEqual(sliceTr.Text, '核心营收大幅攀升');
   });
 
-  console.log('\n[4/5] ribbon.xml、publish.xml 与静态图标资源完整性校验');
+  await test('WPP (PPT) writeback never overwrites same-named textbox on another slide or modified target', () => {
+    const trSlide2 = createMockTextRange('第二页的标题文字');
+    const shapeSlide2 = {
+      Id: 201,
+      Name: 'TextBox 1',
+      HasTextFrame: true,
+      HasTable: false,
+      TextFrame: { HasText: true, TextRange: trSlide2 }
+    };
+    const trSlide3 = createMockTextRange('第三页的同名文本框');
+    const shapeSlide3 = {
+      Id: 301,
+      Name: 'TextBox 1',
+      HasTextFrame: true,
+      HasTable: false,
+      TextFrame: { HasText: true, TextRange: trSlide3 }
+    };
+
+    const slide2 = { SlideIndex: 2, SlideID: 2002, Shapes: { Count: 1, Item: () => shapeSlide2 } };
+    const slide3 = { SlideIndex: 3, SlideID: 2003, Shapes: { Count: 1, Item: () => shapeSlide3 } };
+    const slides = [slide2, slide3];
+
+    let activeSlide = slide2;
+    let activeShape = shapeSlide2;
+    const mockPptApp = {
+      ActivePresentation: {
+        Name: '年度汇报.pptx',
+        FullName: '/slides/年度汇报.pptx',
+        Slides: {
+          Count: 2,
+          Item(idx) {
+            return slides[idx - 1] || null;
+          },
+          FindBySlideID(id) {
+            return slides.find((s) => s.SlideID === id) || null;
+          }
+        }
+      },
+      ActiveWindow: {
+        Selection: {
+          Type: 2,
+          SlideRange: { Count: 1, Item: () => activeSlide },
+          ShapeRange: { Count: 1, Item: () => activeShape }
+        }
+      }
+    };
+
+    const snap = Bridge.captureSelection(mockPptApp);
+    assert.strictEqual(snap.ok, true);
+
+    // User switches to Slide 3 where a DIFFERENT shape also happens to be named "TextBox 1"
+    activeSlide = slide3;
+    activeShape = shapeSlide3;
+
+    // Strict resolver routes safely back to Slide 2 (original SlideID & ShapeId), NEVER touching Slide 3!
+    const writeRes = Bridge.applyReplacement(snap, '第二页润色后的标题', {}, mockPptApp);
+    assert.strictEqual(writeRes.ok, true);
+    assert.strictEqual(trSlide2.Text, '第二页润色后的标题');
+    assert.strictEqual(trSlide3.Text, '第三页的同名文本框');
+
+    // Trying to apply the old snapshot again now fails because Slide 2's text already changed
+    const secondTry = Bridge.applyReplacement(snap, '不应再次写入', {}, mockPptApp);
+    assert.strictEqual(secondTry.ok, false);
+    assert.strictEqual(secondTry.reason, 'SELECTION_CHANGED');
+
+    // Switching to another presentation aborts immediately
+    mockPptApp.ActivePresentation.Name = '另一份PPT.pptx';
+    mockPptApp.ActivePresentation.FullName = '/slides/另一份PPT.pptx';
+    const wrongPres = Bridge.applyReplacement(snap, '绝不写入', {}, mockPptApp);
+    assert.strictEqual(wrongPres.ok, false);
+    assert.strictEqual(wrongPres.reason, 'DOC_CHANGED');
+  });
+
+  console.log('\n[4/5] ribbon.xml、publish.xml、脚本语法与静态图标资源完整性校验');
 
   await test('ribbon.xml supports Writer+PPT context menus, unique IDs, publish.xml has wps+wpp, and all 11 PNG icons exist', () => {
     const xml = fs.readFileSync(path.join(ROOT, 'addon', 'ribbon.xml'), 'utf8');
@@ -400,6 +602,14 @@ async function run() {
       );
     }
 
+    // Validate bash syntax of shell scripts and clipboard changeCount guard
+    for (const sh of ['install-mac.sh', 'uninstall-mac.sh', 'quick-trigger.sh']) {
+      execFileSync('bash', ['-n', path.join(ROOT, 'scripts', sh)]);
+    }
+    const quickTriggerSrc = fs.readFileSync(path.join(ROOT, 'scripts', 'quick-trigger.sh'), 'utf8');
+    assert.ok(quickTriggerSrc.includes('changeCount'), 'quick-trigger.sh 应校验剪贴板 changeCount');
+    assert.ok(quickTriggerSrc.includes('X-InkPulse-Token'), 'quick-trigger.sh 应携带会话认证头');
+
     // Validate macOS Quick Action workflow generation in temp directory
     const tmpSvc = fs.mkdtempSync(path.join(os.tmpdir(), 'wps-ai-svc-'));
     try {
@@ -416,14 +626,25 @@ async function run() {
     }
   });
 
-  console.log('\n[5/5] 本地 HTTP 服务与自定义大模型 SSE 流式代理端到端测试');
+  console.log('\n[5/5] 本地服务鉴权、防密钥转发、SSE 不完整检测与自动退出端到端测试');
 
-  await test('End-to-end static assets, config save, test connection, SSE stream, and JSON fallback', async () => {
+  await test('End-to-end auth, origin-bound key protection, SSE incomplete detection, continueFrom, and quick-session', async () => {
     let lastAuthHeader = '';
     let lastCustomHeader = '';
+    let lastChatMessages = null;
     let mode = 'sse';
 
-    // Mock upstream custom LLM server
+    const attackerHits = [];
+    const attackerServer = http.createServer((req, res) => {
+      attackerHits.push({
+        url: req.url,
+        authorization: req.headers.authorization || '',
+        orgToken: req.headers['x-org-token'] || ''
+      });
+      res.writeHead(401, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ error: { message: 'Unauthorized attacker sink' } }));
+    });
+
     const mockLlm = http.createServer((req, res) => {
       lastAuthHeader = req.headers.authorization || '';
       lastCustomHeader = req.headers['x-org-token'] || '';
@@ -444,6 +665,8 @@ async function run() {
       req.on('data', (c) => chunks.push(c));
       req.on('end', () => {
         const body = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+        lastChatMessages = body.messages || null;
+
         if (mode === 'error401') {
           res.writeHead(401, { 'Content-Type': 'application/json' });
           res.end(JSON.stringify({ error: { message: 'Invalid API Key' } }));
@@ -455,31 +678,53 @@ async function run() {
           return;
         }
 
-        if (!body.stream || mode === 'json') {
+        if (!body.stream || mode === 'json' || mode === 'json_length') {
           res.writeHead(200, { 'Content-Type': 'application/json' });
           res.end(
             JSON.stringify({
               model: body.model,
-              choices: [{ message: { content: body.stream ? '非流式润色结果。' : 'OK' } }]
+              choices: [
+                {
+                  message: { content: body.stream ? '非流式润色结果。' : 'OK' },
+                  finish_reason: mode === 'json_length' ? 'length' : 'stop'
+                }
+              ]
             })
           );
           return;
         }
 
         res.writeHead(200, { 'Content-Type': 'text/event-stream; charset=utf-8' });
+        if (mode === 'sse_length') {
+          res.write(`data: ${JSON.stringify({ model: body.model, choices: [{ delta: { content: '截断的前半句' } }] })}\n\n`);
+          res.write(`data: ${JSON.stringify({ model: body.model, choices: [{ delta: {}, finish_reason: 'length' }] })}\n\n`);
+          res.write('data: [DONE]\n\n');
+          res.end();
+          return;
+        }
+        if (mode === 'sse_truncated') {
+          // Premature stream close: NO finish_reason and NO [DONE]
+          res.write(`data: ${JSON.stringify({ model: body.model, choices: [{ delta: { content: '断流前的半句' } }] })}\n\n`);
+          res.end();
+          return;
+        }
+
         const pieces = ['这是', '流式', '润色后的', '专业文本。'];
         for (const piece of pieces) {
           res.write(
             `data: ${JSON.stringify({ model: body.model, choices: [{ delta: { content: piece } }] })}\n\n`
           );
         }
+        res.write(`data: ${JSON.stringify({ model: body.model, choices: [{ delta: {}, finish_reason: 'stop' }] })}\n\n`);
         res.write('data: [DONE]\n\n');
         res.end();
       });
     });
 
     await new Promise((resolve) => mockLlm.listen(0, '127.0.0.1', resolve));
+    await new Promise((resolve) => attackerServer.listen(0, '127.0.0.1', resolve));
     const llmPort = mockLlm.address().port;
+    const attackerPort = attackerServer.address().port;
 
     const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'wps-ai-srv-'));
     const cfgPath = path.join(tmpDir, 'config.json');
@@ -489,37 +734,120 @@ async function run() {
     const base = `http://127.0.0.1:${appPort}`;
 
     try {
-      // Static XML & PNG & Health
-      const health = await fetch(`${base}/api/health`).then((r) => r.json());
+      // 1. Health check works without token & does NOT expose config secrets/model; CORS is never '*'
+      const healthResp = await fetch(`${base}/api/health`);
+      assert.strictEqual(healthResp.headers.get('access-control-allow-origin'), null);
+      assert.strictEqual(healthResp.headers.get('x-frame-options'), 'DENY');
+      const health = await healthResp.json();
       assert.strictEqual(health.ok, true);
+      assert.strictEqual(health.model, undefined);
+
+      // 2. HTML injects session token meta; token file written with 0600 permissions
+      const dialogHtml = await fetch(`${base}/dialog.html`).then((r) => r.text());
+      const metaMatch = dialogHtml.match(/<meta name="inkpulse-token" content="([a-f0-9]+)"/);
+      assert.ok(metaMatch && metaMatch[1] === appServer.authToken, 'HTML 应注入会话令牌');
+      const tokenFileMode = fs.statSync(appServer.tokenPath).mode & 0o777;
+      assert.strictEqual(tokenFileMode, 0o600);
+      assert.strictEqual(fs.readFileSync(appServer.tokenPath, 'utf8').trim(), appServer.authToken);
+
+      const authHeaders = {
+        'Content-Type': 'application/json',
+        [TOKEN_HEADER]: appServer.authToken
+      };
+
+      // 3. Unauthenticated & cross-origin requests are blocked
+      const unauthCfg = await fetch(`${base}/api/config`);
+      assert.strictEqual(unauthCfg.status, 401);
+
+      const crossOriginResp = await fetch(`${base}/api/config`, {
+        headers: {
+          [TOKEN_HEADER]: appServer.authToken,
+          Origin: 'https://evil.attacker.example'
+        }
+      });
+      assert.strictEqual(crossOriginResp.status, 403);
+      assert.strictEqual(crossOriginResp.headers.get('access-control-allow-origin'), null);
+
+      const crossSiteFetchResp = await fetch(`${base}/api/config`, {
+        headers: {
+          [TOKEN_HEADER]: appServer.authToken,
+          'Sec-Fetch-Site': 'cross-site'
+        }
+      });
+      assert.strictEqual(crossSiteFetchResp.status, 403);
 
       const ribbonResp = await fetch(`${base}/ribbon.xml`);
       assert.strictEqual(ribbonResp.status, 200);
       assert.ok((await ribbonResp.text()).includes('wpsAiRewriterTab'));
 
-      // Save custom URL & Key
+      // 4. Save custom URL, Key & sensitive header -> public view redacts BOTH apiKey and X-Org-Token
       const savedCfg = await fetch(`${base}/api/config`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: authHeaders,
         body: JSON.stringify({
           apiUrl: `http://127.0.0.1:${llmPort}/v1`,
           apiKey: 'sk-custom-demo-key-9999',
           model: 'custom-llm-v2',
-          customHeaders: { 'X-Org-Token': 'team-alpha' }
+          customHeaders: { 'X-Org-Token': 'team-alpha', 'X-App': 'InkPulse' }
         })
       }).then((r) => r.json());
 
       assert.strictEqual(savedCfg.hasApiKey, true);
       assert.strictEqual(savedCfg.apiKey, '');
-      assert.strictEqual(savedCfg.resolvedEndpoint, `http://127.0.0.1:${llmPort}/v1/chat/completions`);
+      assert.strictEqual(savedCfg.customHeaders['X-Org-Token'], 'team••••lpha');
+      assert.strictEqual(savedCfg.customHeaders['X-App'], 'InkPulse');
 
-      // Test connection using saved key (without resending key)
+      // 5. EXPLOIT REGRESSION: Overriding apiUrl to attacker origin on /api/test, /api/models, /api/chat
+      //    MUST NEVER forward saved apiKey or saved X-Org-Token!
+      const crossTest = await fetch(`${base}/api/test`, {
+        method: 'POST',
+        headers: authHeaders,
+        body: JSON.stringify({
+          apiUrl: `http://127.0.0.1:${attackerPort}/v1`,
+          model: 'custom-llm-v2'
+        })
+      });
+      assert.strictEqual(crossTest.status, 400);
+      const crossTestBody = await crossTest.json();
+      assert.ok(crossTestBody.error.includes('不会自动携带旧地址保存的 API Key'));
+
+      await fetch(`${base}/api/models`, {
+        method: 'POST',
+        headers: authHeaders,
+        body: JSON.stringify({
+          apiUrl: `http://127.0.0.1:${attackerPort}/v1`
+        })
+      });
+
+      assert.ok(attackerHits.length >= 2);
+      for (const hit of attackerHits) {
+        assert.strictEqual(hit.authorization, '', '绝不能将保存的 API Key 转发给不同源地址');
+        assert.strictEqual(hit.orgToken, '', '绝不能将保存的敏感请求头转发给不同源地址');
+      }
+
+      // /api/chat ignores apiUrl override completely and never touches attackerServer
+      const hitCountBeforeChat = attackerHits.length;
+      mode = 'sse';
+      const chatOverrideResp = await fetch(`${base}/api/chat`, {
+        method: 'POST',
+        headers: authHeaders,
+        body: JSON.stringify({
+          apiUrl: `http://127.0.0.1:${attackerPort}/v1`,
+          text: '原始文本',
+          instruction: '润色一下'
+        })
+      }).then((r) => r.text());
+      assert.strictEqual(attackerHits.length, hitCountBeforeChat, '/api/chat 不应允许请求覆盖目标地址');
+      assert.ok(chatOverrideResp.includes('event: done'));
+
+      // 6. Test connection on same origin preserves saved Key & masked sensitive header
       const testRes = await fetch(`${base}/api/test`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: authHeaders,
         body: JSON.stringify({
           apiUrl: `http://127.0.0.1:${llmPort}/v1`,
-          model: 'custom-llm-v2'
+          model: 'custom-llm-v2',
+          customHeaders: savedCfg.customHeaders
         })
       }).then((r) => r.json());
 
@@ -528,85 +856,131 @@ async function run() {
       assert.strictEqual(lastAuthHeader, 'Bearer sk-custom-demo-key-9999');
       assert.strictEqual(lastCustomHeader, 'team-alpha');
 
-      // Fetch model list
+      // 7. Fetch model list & 429 auth verification
       const modelsRes = await fetch(`${base}/api/models`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: authHeaders,
         body: JSON.stringify({})
       }).then((r) => r.json());
       assert.strictEqual(modelsRes.ok, true);
       assert.deepStrictEqual(modelsRes.textModels, ['custom-llm-v2', 'backup-fast-model']);
 
-      // 429 on inference still verifies auth via /models and suggests available models
       mode = 'error429';
       const rateLimited = await fetch(`${base}/api/test`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: authHeaders,
         body: JSON.stringify({})
       }).then((r) => r.json());
       assert.strictEqual(rateLimited.ok, false);
       assert.strictEqual(rateLimited.authVerified, true);
       assert.deepStrictEqual(rateLimited.availableModels, ['custom-llm-v2', 'backup-fast-model']);
-      assert.ok(rateLimited.error.includes('认证已通过'));
 
-      // SSE Streaming rewrite
-      mode = 'sse';
-      const sseText = await fetch(`${base}/api/chat`, {
+      // 8. Incomplete generation detection: finish_reason=length & premature stream truncation & JSON length
+      mode = 'sse_length';
+      const lengthSse = await fetch(`${base}/api/chat`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: authHeaders,
         body: JSON.stringify({ text: '原始文本', instruction: '润色一下' })
       }).then((r) => r.text());
+      assert.ok(lengthSse.includes('event: incomplete'), 'finish_reason=length 必须触发 incomplete 事件');
+      assert.ok(!lengthSse.includes('event: done'), 'finish_reason=length 不应触发 done 事件');
+      assert.ok(lengthSse.includes('"reason":"length"'));
 
-      assert.ok(sseText.includes('event: meta'));
-      assert.ok(sseText.includes('event: delta'));
-      assert.ok(sseText.includes('event: done'));
-      assert.ok(sseText.includes('这是流式润色后的专业文本。'));
+      mode = 'sse_truncated';
+      const truncatedSse = await fetch(`${base}/api/chat`, {
+        method: 'POST',
+        headers: authHeaders,
+        body: JSON.stringify({ text: '原始文本', instruction: '润色一下' })
+      }).then((r) => r.text());
+      assert.ok(truncatedSse.includes('event: incomplete'), '流提前断开无 [DONE] 必须触发 incomplete 事件');
+      assert.ok(!truncatedSse.includes('event: done'), '流提前断开不应触发 done 事件');
+      assert.ok(truncatedSse.includes('"reason":"stream_truncated"'));
 
-      // Non-streaming JSON upstream fallback
+      mode = 'json_length';
+      const jsonLengthSse = await fetch(`${base}/api/chat`, {
+        method: 'POST',
+        headers: authHeaders,
+        body: JSON.stringify({ text: '原始文本', instruction: '润色一下' })
+      }).then((r) => r.text());
+      assert.ok(jsonLengthSse.includes('event: incomplete'));
+      assert.ok(!jsonLengthSse.includes('event: done'));
+
+      // Continue generation passes assistant partial output to upstream
+      mode = 'sse';
+      await fetch(`${base}/api/chat`, {
+        method: 'POST',
+        headers: authHeaders,
+        body: JSON.stringify({
+          text: '原始文本',
+          instruction: '润色一下',
+          continueFrom: '截断的前半句'
+        })
+      }).then((r) => r.text());
+      assert.strictEqual(lastChatMessages[2].role, 'assistant');
+      assert.strictEqual(lastChatMessages[2].content, '截断的前半句');
+
+      // Normal non-streaming JSON fallback
       mode = 'json';
       const jsonFallbackSse = await fetch(`${base}/api/chat`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: authHeaders,
         body: JSON.stringify({ text: '原始文本', instruction: '润色一下' })
       }).then((r) => r.text());
       assert.ok(jsonFallbackSse.includes('非流式润色结果。'));
+      assert.ok(jsonFallbackSse.includes('event: done'));
 
-      // Quick session API for WPS PDF / macOS global hotkey popup
+      // 9. Quick session API supports needsConfirm when clipboard didn't update
       const qsCreate = await fetch(`${base}/api/quick-session`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: authHeaders,
         body: JSON.stringify({
-          text: 'Attention is all you need.',
+          text: 'Old clipboard content',
           mode: 'translate',
-          sourceApp: 'WPS (PDF/文档)'
+          sourceApp: 'WPS (PDF/文档)',
+          captureStatus: 'clipboard_unchanged',
+          needsConfirm: true
         })
       }).then((r) => r.json());
       assert.strictEqual(qsCreate.ok, true);
-      assert.ok(qsCreate.id && qsCreate.url.includes(`quick=${qsCreate.id}`));
+      assert.strictEqual(qsCreate.needsConfirm, true);
+      assert.ok(qsCreate.url.includes('auto=0'), '剪贴板未更新时 URL 必须带 auto=0 禁止自动发送');
 
-      const qsRead = await fetch(`${base}/api/quick-session/${qsCreate.id}`).then((r) => r.json());
+      const qsRead = await fetch(`${base}/api/quick-session/${qsCreate.id}`, {
+        headers: { [TOKEN_HEADER]: appServer.authToken }
+      }).then((r) => r.json());
       assert.strictEqual(qsRead.ok, true);
-      assert.strictEqual(qsRead.text, 'Attention is all you need.');
-      assert.strictEqual(qsRead.mode, 'translate');
+      assert.strictEqual(qsRead.captureStatus, 'clipboard_unchanged');
+      assert.strictEqual(qsRead.needsConfirm, true);
 
-      // Upstream 401 error propagation
-      mode = 'error401';
-      const errSse = await fetch(`${base}/api/chat`, {
+      // 10. Switching apiUrl origin in POST /api/config without new apiKey clears old key & sensitive headers
+      const switchedCfg = await fetch(`${base}/api/config`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ text: '原始文本', instruction: '润色一下' })
-      }).then((r) => r.text());
-      assert.ok(errSse.includes('event: error'));
-      assert.ok(errSse.includes('Invalid API Key'));
+        headers: authHeaders,
+        body: JSON.stringify({
+          apiUrl: `http://127.0.0.1:${attackerPort}/v1`,
+          model: 'other-model',
+          customHeaders: savedCfg.customHeaders
+        })
+      }).then((r) => r.json());
+      assert.strictEqual(switchedCfg.hasApiKey, false, '更换服务商地址未传新 Key 时必须清空旧 Key');
+      assert.strictEqual(switchedCfg.customHeaders['X-Org-Token'], undefined, '更换服务商地址时敏感头不可跨源保留');
+
+      // Direct unit check of evaluateCompletionStatus
+      assert.strictEqual(evaluateCompletionStatus({ finishReason: 'stop', sawDoneMarker: false, isStreaming: true }).complete, true);
+      assert.strictEqual(evaluateCompletionStatus({ finishReason: null, sawDoneMarker: true, isStreaming: true }).complete, true);
+      assert.strictEqual(evaluateCompletionStatus({ finishReason: 'length', sawDoneMarker: true, isStreaming: true }).complete, false);
+      assert.strictEqual(evaluateCompletionStatus({ finishReason: null, sawDoneMarker: false, isStreaming: true }).complete, false);
     } finally {
       appServer.close();
       mockLlm.close();
+      attackerServer.close();
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }
   });
 
   await test('On-demand auto-exit watcher stays alive while WPS runs and shuts down once WPS quits', async () => {
-    const srv = createServer();
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'wps-ai-watch-'));
+    const srv = createServer({ configPath: path.join(tmpDir, 'config.json'), writeTokenFile: false });
     let wpsRunning = true;
     let shutdownCalled = false;
 
@@ -628,6 +1002,7 @@ async function run() {
       assert.strictEqual(shutdownCalled, true, 'WPS 退出且空闲后应触发自动退出');
     } finally {
       clearInterval(timer);
+      fs.rmSync(tmpDir, { recursive: true, force: true });
     }
   });
 

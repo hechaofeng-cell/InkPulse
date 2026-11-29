@@ -5,12 +5,21 @@ const crypto = require('crypto');
 const fs = require('fs');
 const http = require('http');
 const path = require('path');
-const { loadConfig, saveConfig, toPublicConfig, getConfigPath } = require('./config-store');
+const {
+  loadConfig,
+  saveConfig,
+  toPublicConfig,
+  getConfigPath,
+  getSessionTokenPath,
+  isSameCredentialOrigin,
+  resolveCustomHeadersForOrigin
+} = require('./config-store');
 const { fetchModels, streamRewrite, testConnection } = require('./llm-proxy');
 
 const DEFAULT_HOST = process.env.WPS_AI_HOST || '127.0.0.1';
 const DEFAULT_PORT = Number(process.env.WPS_AI_PORT || 38890);
 const ADDON_DIR = path.resolve(__dirname, '..', 'addon');
+const TOKEN_HEADER = 'x-inkpulse-token';
 
 const MIME_TYPES = {
   '.html': 'text/html; charset=utf-8',
@@ -28,10 +37,64 @@ const MIME_TYPES = {
   '.webp': 'image/webp'
 };
 
-function setCorsHeaders(res) {
-  res.setHeader('Access-Control-Allow-Origin', '*');
-  res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, OPTIONS');
-  res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
+function isLoopbackHostHeader(hostHeader) {
+  if (!hostHeader || typeof hostHeader !== 'string') return true;
+  const normalized = hostHeader.trim().toLowerCase();
+  return /^(127\.0\.0\.1|localhost|\[::1\])(:\d+)?$/.test(normalized);
+}
+
+function getAllowedLocalOrigin(req, server) {
+  const origin = req.headers.origin;
+  if (!origin || typeof origin !== 'string') return '';
+  let parsed;
+  try {
+    parsed = new URL(origin);
+  } catch (_) {
+    return '';
+  }
+  if (parsed.protocol !== 'http:') return '';
+  const host = parsed.hostname.toLowerCase();
+  if (host !== '127.0.0.1' && host !== 'localhost' && host !== '[::1]') return '';
+
+  const addr = server && typeof server.address === 'function' ? server.address() : null;
+  const activePort = addr && typeof addr === 'object' && addr.port ? String(addr.port) : String(DEFAULT_PORT);
+  const originPort = parsed.port || '80';
+  if (originPort !== activePort) return '';
+  return parsed.origin;
+}
+
+function isOriginAllowed(req, server) {
+  const secFetchSite = String(req.headers['sec-fetch-site'] || '').trim().toLowerCase();
+  if (secFetchSite && secFetchSite !== 'same-origin' && secFetchSite !== 'none') {
+    return false;
+  }
+  if (!req.headers.origin) return true;
+  return Boolean(getAllowedLocalOrigin(req, server));
+}
+
+function setSecurityHeaders(req, res, server) {
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('Referrer-Policy', 'no-referrer');
+  res.setHeader('X-Frame-Options', 'DENY');
+  res.setHeader('Content-Security-Policy', "frame-ancestors 'none'");
+
+  const allowedOrigin = getAllowedLocalOrigin(req, server);
+  if (allowedOrigin) {
+    res.setHeader('Access-Control-Allow-Origin', allowedOrigin);
+    res.setHeader('Vary', 'Origin');
+    res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, OPTIONS');
+    res.setHeader('Access-Control-Allow-Headers', 'Content-Type, X-InkPulse-Token');
+  }
+}
+
+function timingSafeTokenEqual(provided, expected) {
+  if (typeof provided !== 'string' || typeof expected !== 'string' || !provided || !expected) {
+    return false;
+  }
+  const a = Buffer.from(provided, 'utf8');
+  const b = Buffer.from(expected, 'utf8');
+  if (a.length !== b.length) return false;
+  return crypto.timingSafeEqual(a, b);
 }
 
 function sendJson(res, statusCode, body) {
@@ -74,8 +137,24 @@ function readJsonBody(req, maxBytes = 2 * 1024 * 1024) {
   });
 }
 
-function serveStaticFile(res, urlPath, addonDir) {
-  const safePath = decodeURIComponent(urlPath === '/' ? '/index.html' : urlPath);
+function injectAuthTokenMeta(html, authToken) {
+  const metaTag = `  <meta name="inkpulse-token" content="${authToken}" />\n`;
+  if (/<\/head>/i.test(html)) {
+    return html.replace(/<\/head>/i, `${metaTag}</head>`);
+  }
+  return `${metaTag}${html}`;
+}
+
+function serveStaticFile(res, urlPath, addonDir, authToken) {
+  let safePath;
+  try {
+    safePath = decodeURIComponent(urlPath === '/' ? '/index.html' : urlPath);
+  } catch (_) {
+    res.writeHead(400, { 'Content-Type': 'text/plain; charset=utf-8' });
+    res.end('Bad Request');
+    return;
+  }
+
   const resolved = path.resolve(addonDir, '.' + safePath);
 
   if (!resolved.startsWith(addonDir + path.sep) && resolved !== addonDir) {
@@ -93,12 +172,45 @@ function serveStaticFile(res, urlPath, addonDir) {
 
     const ext = path.extname(resolved).toLowerCase();
     const contentType = MIME_TYPES[ext] || 'application/octet-stream';
+
+    if ((ext === '.html' || ext === '.htm') && authToken) {
+      fs.readFile(resolved, 'utf8', (readErr, html) => {
+        if (readErr) {
+          res.writeHead(500, { 'Content-Type': 'text/plain; charset=utf-8' });
+          res.end('Internal Server Error');
+          return;
+        }
+        const injected = injectAuthTokenMeta(html, authToken);
+        res.writeHead(200, {
+          'Content-Type': contentType,
+          'Cache-Control': 'no-cache, no-store, must-revalidate'
+        });
+        res.end(injected);
+      });
+      return;
+    }
+
     res.writeHead(200, {
       'Content-Type': contentType,
       'Cache-Control': 'no-cache, no-store, must-revalidate'
     });
     fs.createReadStream(resolved).pipe(res);
   });
+}
+
+function writeSessionTokenFile(tokenPath, token) {
+  try {
+    const dir = path.dirname(tokenPath);
+    fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+    fs.writeFileSync(tokenPath, token, { encoding: 'utf8', mode: 0o600 });
+    try {
+      fs.chmodSync(tokenPath, 0o600);
+    } catch (_) {
+      // ignore on platforms without POSIX chmod
+    }
+  } catch (err) {
+    console.warn(`[InkPulse] Failed to persist session token file (${tokenPath}):`, err.message);
+  }
 }
 
 function isHostAppRunning() {
@@ -141,11 +253,15 @@ function createQuickSessionStore() {
     create(payload) {
       prune();
       const id = crypto.randomBytes(8).toString('hex');
+      const captureStatus = String(payload.captureStatus || 'captured');
+      const needsConfirm = Boolean(payload.needsConfirm || captureStatus === 'clipboard_unchanged');
       const record = {
         id,
         text: String(payload.text || ''),
         mode: String(payload.mode || 'translate'),
         sourceApp: String(payload.sourceApp || 'macOS 全局划词'),
+        captureStatus,
+        needsConfirm,
         createdAt: Date.now()
       };
       store.set(id, record);
@@ -158,9 +274,47 @@ function createQuickSessionStore() {
   };
 }
 
+function buildBoundProbeOverrides(current, body) {
+  const targetApiUrl = String(body.apiUrl || '').trim() || current.apiUrl;
+  const sameOrigin = isSameCredentialOrigin(current.apiUrl, targetApiUrl);
+
+  const overrides = {
+    ...body,
+    apiUrl: targetApiUrl
+  };
+
+  const providedKey = typeof body.apiKey === 'string' ? body.apiKey.trim() : '';
+  if (providedKey) {
+    overrides.apiKey = providedKey;
+  } else if (sameOrigin && current.apiKey) {
+    overrides.apiKey = current.apiKey;
+  } else {
+    // Strictly refuse forwarding saved API key to a different origin!
+    overrides.apiKey = '';
+    if (!sameOrigin && current.apiKey) {
+      overrides._credentialBlockedCrossOrigin = true;
+    }
+  }
+
+  overrides.customHeaders = resolveCustomHeadersForOrigin({
+    savedHeaders: current.customHeaders,
+    savedApiUrl: current.apiUrl,
+    incomingHeaders: body.customHeaders,
+    targetApiUrl
+  });
+
+  return overrides;
+}
+
 function createServer(options = {}) {
   const addonDir = options.addonDir || ADDON_DIR;
   const configPath = options.configPath || getConfigPath();
+  const authToken = options.authToken || crypto.randomBytes(32).toString('hex');
+  const tokenPath = options.tokenPath || getSessionTokenPath(configPath);
+  if (options.writeTokenFile !== false) {
+    writeSessionTokenFile(tokenPath, authToken);
+  }
+
   const quickSessions = createQuickSessionStore();
   let activeRequests = 0;
   let lastActivityAt = Date.now();
@@ -173,9 +327,18 @@ function createServer(options = {}) {
       lastActivityAt = Date.now();
     });
 
-    setCorsHeaders(res);
+    if (!isLoopbackHostHeader(req.headers.host)) {
+      sendJson(res, 403, { error: 'Forbidden Host' });
+      return;
+    }
+
+    setSecurityHeaders(req, res, server);
 
     if (req.method === 'OPTIONS') {
+      if (!isOriginAllowed(req, server)) {
+        sendJson(res, 403, { error: 'Forbidden Origin' });
+        return;
+      }
       res.writeHead(204);
       res.end();
       return;
@@ -193,16 +356,29 @@ function createServer(options = {}) {
 
     try {
       if (pathname === '/api/health' && req.method === 'GET') {
-        const cfg = loadConfig(configPath);
         sendJson(res, 200, {
           ok: true,
           service: 'wps-ai-rewriter',
-          version: '1.0.0',
-          onDemand: process.env.WPS_AI_ON_DEMAND === '1',
-          hasApiKey: Boolean(cfg.apiKey),
-          model: cfg.model
+          name: 'InkPulse',
+          version: '1.1.0',
+          onDemand: process.env.WPS_AI_ON_DEMAND === '1'
         });
         return;
+      }
+
+      if (pathname.startsWith('/api/')) {
+        if (!isOriginAllowed(req, server)) {
+          sendJson(res, 403, { error: '禁止跨站访问本地接口（Origin/Sec-Fetch-Site 校验失败）' });
+          return;
+        }
+        const providedToken = String(req.headers[TOKEN_HEADER] || '').trim();
+        if (!timingSafeTokenEqual(providedToken, authToken)) {
+          sendJson(res, 401, {
+            error: '本地会话认证失败或服务已重启，请刷新页面后重试',
+            code: 'INVALID_SESSION_TOKEN'
+          });
+          return;
+        }
       }
 
       if (pathname === '/api/config' && req.method === 'GET') {
@@ -214,12 +390,26 @@ function createServer(options = {}) {
       if (pathname === '/api/config' && (req.method === 'POST' || req.method === 'PUT')) {
         const body = await readJsonBody(req);
         const current = loadConfig(configPath);
+        const nextApiUrl = typeof body.apiUrl === 'string' && body.apiUrl.trim() ? body.apiUrl.trim() : current.apiUrl;
+        const sameOrigin = isSameCredentialOrigin(current.apiUrl, nextApiUrl);
+
         if (body.clearApiKey === true) {
           body.apiKey = '';
         } else if (body.apiKey === undefined || body.apiKey === '') {
-          body.apiKey = current.apiKey;
+          // Bind saved API key to saved origin: changing origin without supplying a new key clears the old key
+          body.apiKey = sameOrigin ? current.apiKey : '';
         }
         delete body.clearApiKey;
+
+        if (body.customHeaders !== undefined || !sameOrigin) {
+          body.customHeaders = resolveCustomHeadersForOrigin({
+            savedHeaders: current.customHeaders,
+            savedApiUrl: current.apiUrl,
+            incomingHeaders: body.customHeaders,
+            targetApiUrl: nextApiUrl
+          });
+        }
+
         const saved = saveConfig(body, configPath);
         sendJson(res, 200, toPublicConfig(saved));
         return;
@@ -228,10 +418,7 @@ function createServer(options = {}) {
       if (pathname === '/api/models' && req.method === 'POST') {
         const body = await readJsonBody(req);
         const current = loadConfig(configPath);
-        const overrides = { ...body };
-        if (!overrides.apiKey && current.apiKey) {
-          overrides.apiKey = current.apiKey;
-        }
+        const overrides = buildBoundProbeOverrides(current, body);
         const result = await fetchModels({ config: current, overrides });
         sendJson(res, 200, result);
         return;
@@ -240,10 +427,7 @@ function createServer(options = {}) {
       if (pathname === '/api/test' && req.method === 'POST') {
         const body = await readJsonBody(req);
         const current = loadConfig(configPath);
-        const overrides = { ...body };
-        if (!overrides.apiKey && current.apiKey) {
-          overrides.apiKey = current.apiKey;
-        }
+        const overrides = buildBoundProbeOverrides(current, body);
         try {
           const result = await testConnection({ config: current, overrides });
           sendJson(res, 200, result);
@@ -269,10 +453,15 @@ function createServer(options = {}) {
         const body = await readJsonBody(req);
         const session = quickSessions.create(body);
         const mode = encodeURIComponent(session.mode);
+        const addr = server.address();
+        const activePort = addr && typeof addr === 'object' && addr.port ? addr.port : DEFAULT_PORT;
+        const autoFlag = session.needsConfirm ? '&auto=0' : '';
         sendJson(res, 200, {
           ok: true,
           id: session.id,
-          url: `http://${DEFAULT_HOST}:${DEFAULT_PORT}/dialog.html?quick=${session.id}&mode=${mode}`
+          captureStatus: session.captureStatus,
+          needsConfirm: session.needsConfirm,
+          url: `http://${DEFAULT_HOST}:${activePort}/dialog.html?quick=${session.id}&mode=${mode}${autoFlag}`
         });
         return;
       }
@@ -289,7 +478,7 @@ function createServer(options = {}) {
       }
 
       if (req.method === 'GET' || req.method === 'HEAD') {
-        serveStaticFile(res, pathname, addonDir);
+        serveStaticFile(res, pathname, addonDir, authToken);
         return;
       }
 
@@ -304,6 +493,8 @@ function createServer(options = {}) {
   });
 
   server.getActivityStats = () => ({ activeRequests, lastActivityAt });
+  server.authToken = authToken;
+  server.tokenPath = tokenPath;
   return server;
 }
 
@@ -318,7 +509,7 @@ function attachAutoExitWatcher(server, options = {}) {
   const onShutdown =
     options.onShutdown ||
     (() => {
-      console.log('[WPS AI 改写助手] 检测到 WPS 已退出且服务空闲，自动退出释放内存。');
+      console.log('[InkPulse] 检测到 WPS 已退出且服务空闲，自动退出释放内存。');
       server.close(() => process.exit(0));
       setTimeout(() => process.exit(0), 2000).unref();
     });
@@ -349,8 +540,8 @@ if (require.main === module) {
 
   const onListening = () => {
     const modeLabel = onDemand ? '按需唤醒模式（随 WPS 启动，退出后自动停止）' : '手动前台模式';
-    console.log(`[WPS AI 改写助手] 本地服务已启动 (${modeLabel}): http://${DEFAULT_HOST}:${DEFAULT_PORT}`);
-    console.log(`[WPS AI 改写助手] 配置文件路径: ${getConfigPath()}`);
+    console.log(`[InkPulse] 本地服务已启动 (${modeLabel}): http://${DEFAULT_HOST}:${DEFAULT_PORT}`);
+    console.log(`[InkPulse] 配置文件路径: ${getConfigPath()}`);
     if (onDemand) {
       attachAutoExitWatcher(server);
     }
@@ -359,7 +550,7 @@ if (require.main === module) {
   if (listenFdRaw !== undefined && listenFdRaw !== '') {
     const fd = Number(listenFdRaw);
     if (!Number.isInteger(fd) || fd < 0) {
-      console.error(`[WPS AI 改写助手] 无效的监听文件描述符 WPS_AI_LISTEN_FD=${listenFdRaw}`);
+      console.error(`[InkPulse] 无效的监听文件描述符 WPS_AI_LISTEN_FD=${listenFdRaw}`);
       process.exit(1);
     }
     server.listen({ fd }, onListening);
@@ -369,10 +560,10 @@ if (require.main === module) {
 
   server.on('error', (err) => {
     if (err.code === 'EADDRINUSE') {
-      console.error(`[WPS AI 改写助手] 端口 ${DEFAULT_PORT} 已被占用，可能服务已在运行。`);
+      console.error(`[InkPulse] 端口 ${DEFAULT_PORT} 已被占用，可能服务已在运行。`);
       process.exit(1);
     }
-    console.error('[WPS AI 改写助手] 服务异常:', err);
+    console.error('[InkPulse] 服务异常:', err);
     process.exit(1);
   });
 
@@ -387,5 +578,6 @@ module.exports = {
   attachAutoExitWatcher,
   isWpsRunning,
   DEFAULT_HOST,
-  DEFAULT_PORT
+  DEFAULT_PORT,
+  TOKEN_HEADER
 };

@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>模型与接口设置 · WPS AI 改写助手</title>
+  <title>模型与接口设置 · InkPulse</title>
   <link rel="stylesheet" href="css/app.css" />
   <script src="js/util.js"></script>
   <script src="js/prompts.js"></script>
@@ -12,7 +12,7 @@
   <div class="app-shell">
     <header class="topbar">
       <div class="topbar-left">
-        <h1 class="app-title">模型与接口设置</h1>
+        <h1 class="app-title">InkPulse · 模型与接口设置</h1>
         <span class="badge">OpenAI 兼容协议</span>
       </div>
       <div class="topbar-right">
@@ -24,6 +24,52 @@
       <div id="settingsAlert" class="alert hidden">
         <span id="settingsAlertMsg"></span>
       </div>
+
+      <!-- First-use interactive checklist -->
+      <details id="onboardingBox" class="onboarding-box">
+        <summary>
+          <span>首次使用引导检查清单</span>
+          <span id="onboardingProgress" class="badge badge-info">检查中…</span>
+        </summary>
+        <ul class="checklist-list">
+          <li id="stepServer" class="checklist-item">
+            <span class="checklist-icon">1</span>
+            <div class="checklist-body">
+              <div class="checklist-title">本地按需代理服务已连接</div>
+              <div id="stepServerDesc" class="checklist-desc">正在检查 127.0.0.1:38890 健康状态…</div>
+            </div>
+          </li>
+          <li id="stepConfig" class="checklist-item">
+            <span class="checklist-icon">2</span>
+            <div class="checklist-body">
+              <div class="checklist-title">填写大模型 API URL、密钥与模型名</div>
+              <div id="stepConfigDesc" class="checklist-desc">选择下方服务商模板或输入自定义地址，密钥按服务商域名绑定并以 0600 权限存在本机。</div>
+            </div>
+          </li>
+          <li id="stepTest" class="checklist-item">
+            <span class="checklist-icon">3</span>
+            <div class="checklist-body">
+              <div class="checklist-title">完成「测试连接」验证</div>
+              <div id="stepTestDesc" class="checklist-desc">点击左下角「测试连接」确认接口鉴权与所选模型均可正常响应。</div>
+            </div>
+          </li>
+          <li id="stepSystem" class="checklist-item">
+            <span class="checklist-icon">4</span>
+            <div class="checklist-body">
+              <div class="checklist-title">macOS 重启 WPS 与 PDF 快捷键 / 辅助功能</div>
+              <div class="checklist-desc">
+                ① 按 <code>⌘+Q</code> 完全退出并重启 WPS 使插件生效；
+                ② 在「系统设置 → 键盘 → 键盘快捷键 → 服务 → 通用」为 <strong>WPS AI 划词翻译</strong> / <strong>润色</strong> 绑定快捷键（如 <code>⌃⌥T</code> / <code>⌃⌥R</code>）；
+                ③（可选）在「隐私与安全性 → 辅助功能」授权后可实现 PDF 零复制划词，未授权时会自动弹出剪贴板确认预览。
+              </div>
+              <label class="checkbox-label" style="margin-top: 6px;">
+                <input id="chkStepSystemDone" type="checkbox" />
+                <span>我已完成 WPS 重启与快捷键配置</span>
+              </label>
+            </div>
+          </li>
+        </ul>
+      </details>
 
       <section class="card">
         <h2 class="card-title">自定义大模型接口（URL / Key / Model）</h2>
@@ -48,7 +94,7 @@
 
         <div class="form-group">
           <label class="form-label" for="apiKeyInput">
-            <span>API Key（密钥仅保存在本机，权限 0600）</span>
+            <span>API Key（密钥仅保存在本机，权限 0600，按服务地址域名绑定）</span>
             <button id="btnClearKey" class="btn btn-sm hidden" type="button">清除已保存密钥</button>
           </label>
           <div class="input-with-action">
@@ -124,7 +170,7 @@
 
         <div class="form-group">
           <label class="form-label" for="customHeadersInput">
-            <span>额外请求头 JSON（可选，如企业网关鉴权头）</span>
+            <span>额外请求头 JSON（可选，敏感头将自动脱敏展示）</span>
           </label>
           <textarea
             id="customHeadersInput"
@@ -132,6 +178,7 @@
             rows="2"
             placeholder='例如：{"X-Custom-Header": "value"}'
           ></textarea>
+          <div id="customHeadersHint" class="form-hint"></div>
         </div>
       </details>
     </main>

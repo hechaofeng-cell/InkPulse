@@ -1,6 +1,6 @@
 {
   "name": "inkpulse",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "InkPulse — On-demand BYOK AI rewrite & translate copilot for macOS WPS (Writer / PPT / PDF). Zero runtime dependencies, live Diff, native WKWebView popup, launchd socket activation.",
   "type": "commonjs",
   "license": "MIT",

@@ -86,6 +86,31 @@ const DEFAULT_CONFIG = {
   presets: DEFAULT_PRESETS
 };
 
+const SENSITIVE_HEADER_RE =
+  /^(authorization|proxy-authorization|cookie|set-cookie|x-api-key|api-key)$|(auth|token|key|secret|pass|credential|cookie|session|signature)/i;
+
+function isSensitiveHeaderName(headerName) {
+  return SENSITIVE_HEADER_RE.test(String(headerName || '').trim());
+}
+
+function getUrlOrigin(rawUrl) {
+  const input = String(rawUrl || '').trim();
+  if (!input) return '';
+  try {
+    const parsed = new URL(input);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return '';
+    return parsed.origin.toLowerCase();
+  } catch (_) {
+    return '';
+  }
+}
+
+function isSameCredentialOrigin(savedUrl, candidateUrl) {
+  const savedOrigin = getUrlOrigin(savedUrl);
+  const candidateOrigin = getUrlOrigin(candidateUrl);
+  return Boolean(savedOrigin && candidateOrigin && savedOrigin === candidateOrigin);
+}
+
 /**
  * Normalizes a user-supplied custom LLM URL into a concrete chat completions endpoint.
  * Supports:
@@ -166,6 +191,10 @@ function getConfigPath(customPath) {
   return customPath || process.env.WPS_AI_CONFIG_PATH || DEFAULT_CONFIG_PATH;
 }
 
+function getSessionTokenPath(customConfigPath) {
+  return path.join(path.dirname(getConfigPath(customConfigPath)), '.session-token');
+}
+
 function cloneDefaultConfig() {
   return JSON.parse(JSON.stringify(DEFAULT_CONFIG));
 }
@@ -203,6 +232,17 @@ function sanitizePresets(presets) {
   return cleaned.length > 0 ? cleaned : JSON.parse(JSON.stringify(DEFAULT_PRESETS));
 }
 
+function sanitizeCustomHeaders(rawHeaders) {
+  if (!rawHeaders || typeof rawHeaders !== 'object' || Array.isArray(rawHeaders)) {
+    return {};
+  }
+  return Object.fromEntries(
+    Object.entries(rawHeaders)
+      .filter(([k, v]) => typeof k === 'string' && k.trim() && typeof v === 'string')
+      .map(([k, v]) => [k.trim(), v.trim()])
+  );
+}
+
 function sanitizeConfig(raw) {
   const base = cloneDefaultConfig();
   if (!raw || typeof raw !== 'object') return base;
@@ -230,14 +270,7 @@ function sanitizeConfig(raw) {
         : base.systemPrompt,
     useTrackRevisions: Boolean(raw.useTrackRevisions),
     autoRunOnOpen: raw.autoRunOnOpen === undefined ? base.autoRunOnOpen : Boolean(raw.autoRunOnOpen),
-    customHeaders:
-      raw.customHeaders && typeof raw.customHeaders === 'object' && !Array.isArray(raw.customHeaders)
-        ? Object.fromEntries(
-            Object.entries(raw.customHeaders)
-              .filter(([k, v]) => typeof k === 'string' && k.trim() && typeof v === 'string')
-              .map(([k, v]) => [k.trim(), v.trim()])
-          )
-        : {},
+    customHeaders: sanitizeCustomHeaders(raw.customHeaders),
     presets: sanitizePresets(raw.presets)
   };
 
@@ -281,6 +314,58 @@ function maskApiKey(apiKey) {
   return `${key.slice(0, 4)}••••${key.slice(-4)}`;
 }
 
+function redactCustomHeaders(customHeaders) {
+  const cleaned = sanitizeCustomHeaders(customHeaders);
+  const redacted = {};
+  const sensitiveHeaderNames = [];
+
+  for (const [k, v] of Object.entries(cleaned)) {
+    if (isSensitiveHeaderName(k)) {
+      sensitiveHeaderNames.push(k);
+      redacted[k] = maskApiKey(v);
+    } else {
+      redacted[k] = v;
+    }
+  }
+
+  return { redacted, sensitiveHeaderNames };
+}
+
+/**
+ * Resolves customHeaders for a request or save operation while binding saved credentials
+ * strictly to the saved API origin:
+ * - On the same origin: unchanged masked placeholders restore the saved real value.
+ * - On a different origin: saved headers and masked placeholders are NEVER forwarded.
+ */
+function resolveCustomHeadersForOrigin({ savedHeaders, savedApiUrl, incomingHeaders, targetApiUrl }) {
+  const saved = sanitizeCustomHeaders(savedHeaders);
+  const sameOrigin = !targetApiUrl || isSameCredentialOrigin(savedApiUrl, targetApiUrl);
+
+  if (incomingHeaders === undefined) {
+    return sameOrigin ? { ...saved } : {};
+  }
+
+  const incoming = sanitizeCustomHeaders(incomingHeaders);
+  const resolved = {};
+
+  for (const [k, v] of Object.entries(incoming)) {
+    if (isSensitiveHeaderName(k)) {
+      const savedVal = saved[k];
+      const maskedSaved = savedVal ? maskApiKey(savedVal) : '';
+      const isMaskedPlaceholder = Boolean(maskedSaved && v === maskedSaved) || /^[•*]+$/.test(v);
+      if (isMaskedPlaceholder) {
+        if (sameOrigin && savedVal) {
+          resolved[k] = savedVal;
+        }
+        continue;
+      }
+    }
+    resolved[k] = v;
+  }
+
+  return resolved;
+}
+
 function toPublicConfig(config) {
   let resolvedEndpoint = '';
   try {
@@ -289,12 +374,18 @@ function toPublicConfig(config) {
     resolvedEndpoint = '';
   }
 
-  const { apiKey, ...safeRest } = config;
+  const { apiKey, customHeaders, ...safeRest } = config;
+  const { redacted, sensitiveHeaderNames } = redactCustomHeaders(customHeaders);
+
   return {
     ...safeRest,
     apiKey: '',
     hasApiKey: Boolean(apiKey),
     maskedApiKey: maskApiKey(apiKey),
+    customHeaders: redacted,
+    sensitiveHeaderNames,
+    hasSensitiveCustomHeaders: sensitiveHeaderNames.length > 0,
+    apiOrigin: getUrlOrigin(config.apiUrl),
     resolvedEndpoint
   };
 }
@@ -302,11 +393,17 @@ function toPublicConfig(config) {
 module.exports = {
   DEFAULT_CONFIG,
   DEFAULT_PRESETS,
+  isSensitiveHeaderName,
+  getUrlOrigin,
+  isSameCredentialOrigin,
   normalizeChatEndpoint,
   normalizeModelsEndpoint,
   getConfigPath,
+  getSessionTokenPath,
   loadConfig,
   saveConfig,
   maskApiKey,
+  redactCustomHeaders,
+  resolveCustomHeadersForOrigin,
   toPublicConfig
 };

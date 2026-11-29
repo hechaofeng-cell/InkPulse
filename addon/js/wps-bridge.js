@@ -61,7 +61,100 @@
     return 'wps';
   }
 
+  function safeStrProp(obj, prop) {
+    try {
+      if (obj && obj[prop] !== undefined && obj[prop] !== null) {
+        return String(obj[prop]);
+      }
+    } catch (_) {
+      // ignore
+    }
+    return '';
+  }
+
+  function safeIdProp(obj, prop) {
+    try {
+      if (obj && obj[prop] !== undefined && obj[prop] !== null) {
+        return obj[prop];
+      }
+    } catch (_) {
+      // ignore
+    }
+    return null;
+  }
+
+  function matchesSnapshotText(rawText, snapshot) {
+    if (!snapshot) return false;
+    const analyzed = analyzeWpsRawText(rawText);
+    return analyzed.cleanText === snapshot.text || analyzed.coreRaw === snapshot.coreRaw;
+  }
+
   // ==================== WPS Writer (wps) ====================
+
+  function isSameWriterDocument(doc, snapshot) {
+    if (!doc || !snapshot) return false;
+    const curFull = safeStrProp(doc, 'FullName');
+    const curName = safeStrProp(doc, 'Name');
+    const curPath = safeStrProp(doc, 'Path');
+
+    if (snapshot.docFullName && curFull && curFull !== snapshot.docFullName) {
+      return false;
+    }
+    if (snapshot.docPath && curPath && curPath !== snapshot.docPath) {
+      return false;
+    }
+    if (snapshot.docName && curName && curName !== snapshot.docName) {
+      return false;
+    }
+    // If snapshot captured a FullName/Name, current doc must not have vanished identity
+    if (snapshot.docFullName && !curFull && curName && snapshot.docName && curName !== snapshot.docName) {
+      return false;
+    }
+    return true;
+  }
+
+  function resolveWriterRangeStrict(doc, snapshot) {
+    if (!isSameWriterDocument(doc, snapshot)) {
+      return {
+        ok: false,
+        reason: 'DOC_CHANGED',
+        message: '当前活动 WPS 文档已切换（与最初选中文本的文档不一致），已停止写回以防误改。请切回原文档后再试。'
+      };
+    }
+
+    if (!snapshot || typeof snapshot.start !== 'number' || typeof snapshot.end !== 'number') {
+      return {
+        ok: false,
+        reason: 'INVALID_SNAPSHOT',
+        message: '缺少原始选区定位信息，已取消写回，请重新选中文本后再试。'
+      };
+    }
+
+    let candidate = null;
+    try {
+      const docEnd = doc.Content && typeof doc.Content.End === 'number' ? doc.Content.End : Infinity;
+      if (snapshot.start < 0 || snapshot.end > docEnd || snapshot.end < snapshot.start) {
+        return {
+          ok: false,
+          reason: 'SELECTION_CHANGED',
+          message: '原选区位置已超出当前文档范围，已停止写回以防替换错误内容，请重新选中文本后再试。'
+        };
+      }
+      candidate = doc.Range(snapshot.start, snapshot.end);
+    } catch (_) {
+      candidate = null;
+    }
+
+    if (!candidate || !matchesSnapshotText(candidate.Text, snapshot)) {
+      return {
+        ok: false,
+        reason: 'SELECTION_CHANGED',
+        message: '原选区位置或原文内容已发生变化，已停止写回以防替换错误内容，请重新选中文本后再试。'
+      };
+    }
+
+    return { ok: true, range: candidate };
+  }
 
   function captureWriterSelection(app) {
     const doc = app.ActiveDocument;
@@ -135,7 +228,9 @@
       coreRaw: analyzed.coreRaw,
       contextBefore,
       contextAfter,
-      docName: doc.Name || ''
+      docName: safeStrProp(doc, 'Name'),
+      docFullName: safeStrProp(doc, 'FullName'),
+      docPath: safeStrProp(doc, 'Path')
     };
   }
 
@@ -143,34 +238,18 @@
     const opts = options || {};
     const doc = app.ActiveDocument;
     if (!doc) {
-      return { ok: false, message: '未找到活动的 WPS 文档，无法写回' };
+      return { ok: false, reason: 'NO_DOC', message: '未找到活动的 WPS 文档，无法写回' };
     }
 
+    const verified = resolveWriterRangeStrict(doc, snapshot);
+    if (!verified.ok) {
+      return verified;
+    }
+
+    const targetRange = verified.range;
     const wpsText = toWpsWriteText(newText);
 
     try {
-      let targetRange = null;
-
-      if (snapshot && typeof snapshot.start === 'number' && typeof snapshot.end === 'number') {
-        const candidate = doc.Range(snapshot.start, snapshot.end);
-        const currentClean = analyzeWpsRawText(candidate.Text).cleanText;
-        if (currentClean === snapshot.text || candidate.Text === snapshot.coreRaw) {
-          targetRange = candidate;
-        }
-      }
-
-      if (!targetRange && app.Selection && app.Selection.Range) {
-        const selRange = app.Selection.Range;
-        const analyzed = analyzeWpsRawText(selRange.Text);
-        if (selRange.End - analyzed.trimRightCount > selRange.Start) {
-          targetRange = doc.Range(selRange.Start, selRange.End - analyzed.trimRightCount);
-        }
-      }
-
-      if (!targetRange) {
-        return { ok: false, message: '原选区位置已发生变化，请重新选中文本后再试' };
-      }
-
       const replaceStart = targetRange.Start;
       const prevTrack = Boolean(doc.TrackRevisions);
       const wantTrack = Boolean(opts.useTrackRevisions);
@@ -205,19 +284,18 @@
   function insertWriterBelow(snapshot, newText, app) {
     const doc = app.ActiveDocument;
     if (!doc) {
-      return { ok: false, message: '未找到活动的 WPS 文档，无法插入' };
+      return { ok: false, reason: 'NO_DOC', message: '未找到活动的 WPS 文档，无法插入' };
+    }
+
+    const verified = resolveWriterRangeStrict(doc, snapshot);
+    if (!verified.ok) {
+      return verified;
     }
 
     const wpsText = toWpsWriteText(newText);
 
     try {
-      const insertPos =
-        snapshot && typeof snapshot.end === 'number'
-          ? snapshot.end
-          : app.Selection && app.Selection.Range
-          ? app.Selection.Range.End
-          : 0;
-
+      const insertPos = verified.range.End;
       const anchor = doc.Range(insertPos, insertPos);
       anchor.InsertAfter('\r' + wpsText);
 
@@ -273,10 +351,15 @@
     return null;
   }
 
-  function getSlideIndex(sel, pres) {
+  function getActiveSlideInfo(sel, pres) {
     try {
-      if (sel.SlideRange && sel.SlideRange.Count >= 1) {
-        return sel.SlideRange.Item(1).SlideIndex;
+      if (sel && sel.SlideRange && sel.SlideRange.Count >= 1) {
+        const slide = sel.SlideRange.Item(1);
+        return {
+          slide,
+          slideIndex: safeIdProp(slide, 'SlideIndex') || 1,
+          slideId: safeIdProp(slide, 'SlideID')
+        };
       }
     } catch (_) {
       // ignore
@@ -284,43 +367,194 @@
     try {
       if (pres && pres.Windows && pres.Windows.Count >= 1) {
         const view = pres.Windows.Item(1).View;
-        if (view && view.Slide) return view.Slide.SlideIndex;
-      }
-    } catch (_) {
-      // ignore
-    }
-    return 1;
-  }
-
-  function resolveWppShape(app, snapshot) {
-    const win = app.ActiveWindow;
-    const sel = win && win.Selection;
-    const liveShape = sel ? getFirstShapeFromSelection(sel) : null;
-    if (liveShape && (!snapshot.shapeName || liveShape.Name === snapshot.shapeName)) {
-      return liveShape;
-    }
-    try {
-      const pres = app.ActivePresentation;
-      if (pres && pres.Slides && snapshot.slideIndex) {
-        const slide = pres.Slides.Item(snapshot.slideIndex);
-        if (slide && slide.Shapes) {
-          if (snapshot.shapeName) {
-            try {
-              return slide.Shapes.Item(snapshot.shapeName);
-            } catch (_) {
-              // iterate by name
-            }
-          }
-          for (let i = 1; i <= slide.Shapes.Count; i++) {
-            const candidate = slide.Shapes.Item(i);
-            if (candidate && candidate.Name === snapshot.shapeName) return candidate;
-          }
+        if (view && view.Slide) {
+          return {
+            slide: view.Slide,
+            slideIndex: safeIdProp(view.Slide, 'SlideIndex') || 1,
+            slideId: safeIdProp(view.Slide, 'SlideID')
+          };
         }
       }
     } catch (_) {
       // ignore
     }
-    return liveShape;
+    return { slide: null, slideIndex: 1, slideId: null };
+  }
+
+  function isSameWppPresentation(pres, snapshot) {
+    if (!pres || !snapshot) return false;
+    const curFull = safeStrProp(pres, 'FullName');
+    const curName = safeStrProp(pres, 'Name');
+    if (snapshot.docFullName && curFull && curFull !== snapshot.docFullName) {
+      return false;
+    }
+    if (snapshot.docName && curName && curName !== snapshot.docName) {
+      return false;
+    }
+    return true;
+  }
+
+  function doesSlideMatch(slideInfo, snapshot) {
+    if (!slideInfo || !snapshot) return false;
+    if (snapshot.slideId !== null && snapshot.slideId !== undefined) {
+      if (slideInfo.slideId !== null && slideInfo.slideId !== undefined) {
+        return slideInfo.slideId === snapshot.slideId;
+      }
+    }
+    if (snapshot.slideIndex && slideInfo.slideIndex) {
+      return slideInfo.slideIndex === snapshot.slideIndex;
+    }
+    return false;
+  }
+
+  function doesShapeMatch(shape, snapshot) {
+    if (!shape || !snapshot) return false;
+    const curId = safeIdProp(shape, 'Id');
+    const curName = safeStrProp(shape, 'Name');
+    if (snapshot.shapeId !== null && snapshot.shapeId !== undefined && curId !== null) {
+      if (curId !== snapshot.shapeId) return false;
+    }
+    if (snapshot.shapeName && curName !== snapshot.shapeName) {
+      return false;
+    }
+    return Boolean(snapshot.shapeName || (snapshot.shapeId !== null && snapshot.shapeId !== undefined));
+  }
+
+  function resolveWppSlideStrict(pres, snapshot) {
+    if (!pres || !pres.Slides) return null;
+
+    // 1. Prefer lookup by immutable SlideID if available
+    if (snapshot.slideId !== null && snapshot.slideId !== undefined) {
+      try {
+        if (typeof pres.Slides.FindBySlideID === 'function') {
+          const found = pres.Slides.FindBySlideID(snapshot.slideId);
+          if (found) return found;
+        }
+      } catch (_) {
+        // fallback to linear scan
+      }
+      try {
+        const count = typeof pres.Slides.Count === 'number' ? pres.Slides.Count : 0;
+        for (let i = 1; i <= count; i++) {
+          const s = pres.Slides.Item(i);
+          if (s && safeIdProp(s, 'SlideID') === snapshot.slideId) {
+            return s;
+          }
+        }
+        if (count > 0) return null;
+      } catch (_) {
+        // fallback to index lookup below
+      }
+    }
+
+    // 2. Fallback to SlideIndex with identity check
+    if (snapshot.slideIndex) {
+      try {
+        const slide = pres.Slides.Item(snapshot.slideIndex);
+        if (!slide) return null;
+        const foundId = safeIdProp(slide, 'SlideID');
+        if (snapshot.slideId !== null && snapshot.slideId !== undefined && foundId !== null && foundId !== snapshot.slideId) {
+          return null;
+        }
+        const foundIdx = safeIdProp(slide, 'SlideIndex');
+        if (foundIdx !== null && foundIdx !== snapshot.slideIndex) {
+          return null;
+        }
+        return slide;
+      } catch (_) {
+        return null;
+      }
+    }
+
+    return null;
+  }
+
+  function resolveWppShapeStrict(app, snapshot) {
+    const pres = app.ActivePresentation;
+    if (!pres) {
+      return { ok: false, reason: 'NO_DOC', message: '未找到活动的 WPS 演示文稿，无法写回' };
+    }
+    if (!isSameWppPresentation(pres, snapshot)) {
+      return {
+        ok: false,
+        reason: 'DOC_CHANGED',
+        message: '当前活动的 PPT 文稿已切换，已停止写回以防覆盖错误幻灯片。请切回原 PPT 后再试。'
+      };
+    }
+
+    const win = app.ActiveWindow;
+    const sel = win && win.Selection;
+    const activeSlideInfo = getActiveSlideInfo(sel, pres);
+    const onOriginalSlide = doesSlideMatch(activeSlideInfo, snapshot);
+
+    // Only accept live selection shape if it is confirmed to be on the EXACT same slide & shape
+    const liveShape = sel ? getFirstShapeFromSelection(sel) : null;
+    if (onOriginalSlide && liveShape && doesShapeMatch(liveShape, snapshot)) {
+      return { ok: true, shape: liveShape, onOriginalSlide: true };
+    }
+
+    // Strictly resolve from the captured slide (never accept a same-named shape on another slide)
+    const slide = resolveWppSlideStrict(pres, snapshot);
+    if (!slide || !slide.Shapes) {
+      return {
+        ok: false,
+        reason: 'SLIDE_CHANGED',
+        message: '未能定位最初选中的幻灯片（可能已切换或删除），已停止写回，请重新选中后再试。'
+      };
+    }
+
+    const shapes = slide.Shapes;
+    const count = typeof shapes.Count === 'number' ? shapes.Count : 0;
+
+    // 1. Prefer exact shapeId match when available
+    if (snapshot.shapeId !== null && snapshot.shapeId !== undefined && count > 0) {
+      for (let i = 1; i <= count; i++) {
+        try {
+          const candidate = shapes.Item(i);
+          if (candidate && safeIdProp(candidate, 'Id') === snapshot.shapeId) {
+            return { ok: true, shape: candidate, onOriginalSlide };
+          }
+        } catch (_) {
+          // continue
+        }
+      }
+      return {
+        ok: false,
+        reason: 'SHAPE_CHANGED',
+        message: '未能定位原 PPT 文本框（对象 ID 已变化或被删除），已停止写回，请重新选中后再试。'
+      };
+    }
+
+    // 2. Match by shapeName on the verified slide only
+    if (snapshot.shapeName) {
+      if (count > 0) {
+        for (let i = 1; i <= count; i++) {
+          try {
+            const candidate = shapes.Item(i);
+            if (candidate && safeStrProp(candidate, 'Name') === snapshot.shapeName) {
+              return { ok: true, shape: candidate, onOriginalSlide };
+            }
+          } catch (_) {
+            // continue
+          }
+        }
+      } else {
+        try {
+          const byName = shapes.Item(snapshot.shapeName);
+          if (byName && safeStrProp(byName, 'Name') === snapshot.shapeName) {
+            return { ok: true, shape: byName, onOriginalSlide };
+          }
+        } catch (_) {
+          // ignore
+        }
+      }
+    }
+
+    return {
+      ok: false,
+      reason: 'SHAPE_CHANGED',
+      message: '未能定位原幻灯片中的目标文本框，已停止写回以防误改，请重新选中后再试。'
+    };
   }
 
   function captureWppSelection(app) {
@@ -336,9 +570,12 @@
     }
 
     const selType = sel.Type;
-    const slideIndex = getSlideIndex(sel, pres);
+    const { slideIndex, slideId } = getActiveSlideInfo(sel, pres);
     const shape = getFirstShapeFromSelection(sel);
-    const shapeName = shape && shape.Name ? String(shape.Name) : '';
+    const shapeName = safeStrProp(shape, 'Name');
+    const shapeId = safeIdProp(shape, 'Id');
+    const docName = safeStrProp(pres, 'Name');
+    const docFullName = safeStrProp(pres, 'FullName');
 
     // Type 3 (ppSelectionText): editing text inside a textbox / table cell
     if (selType === 3) {
@@ -368,14 +605,17 @@
             start: tr.Start,
             length: tr.Length,
             slideIndex,
+            slideId,
             shapeName,
+            shapeId,
             trimRightCount: analyzed.trimRightCount,
             trailingSuffix: analyzed.trailingSuffix,
             text: analyzed.cleanText,
             coreRaw: analyzed.coreRaw,
             contextBefore: shapeContext && shapeContext !== analyzed.cleanText ? shapeContext.slice(0, 140) : '',
             contextAfter: '',
-            docName: pres.Name || ''
+            docName,
+            docFullName
           };
         }
       }
@@ -390,14 +630,17 @@
             hostType: 'wpp',
             sourceType: 'ppt_shape',
             slideIndex,
+            slideId,
             shapeName,
+            shapeId,
             trimRightCount: analyzed.trimRightCount,
             trailingSuffix: analyzed.trailingSuffix,
             text: analyzed.cleanText,
             coreRaw: analyzed.coreRaw,
             contextBefore: '',
             contextAfter: '',
-            docName: pres.Name || ''
+            docName,
+            docFullName
           };
         }
       }
@@ -416,7 +659,9 @@
               hostType: 'wpp',
               sourceType: 'ppt_table_cell',
               slideIndex,
+              slideId,
               shapeName,
+              shapeId,
               tableRow: found.row,
               tableCol: found.col,
               trimRightCount: analyzed.trimRightCount,
@@ -425,7 +670,8 @@
               coreRaw: analyzed.coreRaw,
               contextBefore: '',
               contextAfter: '',
-              docName: pres.Name || ''
+              docName,
+              docFullName
             };
           }
         }
@@ -440,14 +686,17 @@
             hostType: 'wpp',
             sourceType: 'ppt_shape',
             slideIndex,
+            slideId,
             shapeName,
+            shapeId,
             trimRightCount: analyzed.trimRightCount,
             trailingSuffix: analyzed.trailingSuffix,
             text: analyzed.cleanText,
             coreRaw: analyzed.coreRaw,
             contextBefore: '',
             contextAfter: '',
-            docName: pres.Name || ''
+            docName,
+            docFullName
           };
         }
       }
@@ -466,46 +715,92 @@
     };
   }
 
-  function applyWppReplacement(snapshot, newText, app) {
-    if (!app.ActivePresentation) {
-      return { ok: false, message: '未找到活动的 WPS 演示文稿，无法写回' };
-    }
+  function resolveWppTargetTextRange(app, snapshot) {
+    const resolved = resolveWppShapeStrict(app, snapshot);
+    if (!resolved.ok) return resolved;
 
-    const wpsText = toWpsWriteText(newText);
-    const suffix = snapshot && snapshot.trailingSuffix ? snapshot.trailingSuffix : '';
+    const { shape, onOriginalSlide } = resolved;
     const win = app.ActiveWindow;
     const sel = win && win.Selection;
 
+    if (snapshot.sourceType === 'ppt_text') {
+      // Prefer live TextRange ONLY when still on the verified slide & shape AND text matches
+      if (onOriginalSlide && sel && sel.Type === 3 && sel.TextRange && sel.TextRange.Length > 0) {
+        const liveShape = getFirstShapeFromSelection(sel);
+        if (liveShape && doesShapeMatch(liveShape, snapshot) && matchesSnapshotText(sel.TextRange.Text, snapshot)) {
+          return { ok: true, mode: 'ppt_text_replace', insertMode: 'ppt_insert_below', textRange: sel.TextRange };
+        }
+      }
+      // Fallback strictly to captured character slice inside the verified shape
+      if (
+        shape &&
+        shape.HasTextFrame &&
+        shape.TextFrame &&
+        shape.TextFrame.TextRange &&
+        typeof shape.TextFrame.TextRange.Characters === 'function' &&
+        snapshot.start &&
+        snapshot.length
+      ) {
+        const chars = shape.TextFrame.TextRange.Characters(snapshot.start, snapshot.length);
+        if (chars && matchesSnapshotText(chars.Text, snapshot)) {
+          return { ok: true, mode: 'ppt_text_replace', insertMode: 'ppt_insert_below', textRange: chars };
+        }
+      }
+      return {
+        ok: false,
+        reason: 'SELECTION_CHANGED',
+        message: '原 PPT 选中文字位置或内容已发生变化，已停止写回以防误改，请重新选中文字后再试。'
+      };
+    }
+
+    if (snapshot.sourceType === 'ppt_table_cell') {
+      if (shape && shape.HasTable && snapshot.tableRow && snapshot.tableCol) {
+        const cell = shape.Table.Cell(snapshot.tableRow, snapshot.tableCol);
+        const tr = cell && cell.Shape && cell.Shape.TextFrame ? cell.Shape.TextFrame.TextRange : null;
+        if (tr && matchesSnapshotText(tr.Text, snapshot)) {
+          return { ok: true, mode: 'ppt_table_replace', insertMode: 'ppt_table_insert_below', textRange: tr, useDirectConcat: true };
+        }
+      }
+      return {
+        ok: false,
+        reason: 'SELECTION_CHANGED',
+        message: '原 PPT 表格单元格内容已发生变化，已停止写回以防误改，请重新选中后再试。'
+      };
+    }
+
+    if (shape && shape.HasTextFrame && shape.TextFrame && shape.TextFrame.TextRange) {
+      const tr = shape.TextFrame.TextRange;
+      if (matchesSnapshotText(tr.Text, snapshot)) {
+        return { ok: true, mode: 'ppt_shape_replace', insertMode: 'ppt_shape_insert_below', textRange: tr };
+      }
+      return {
+        ok: false,
+        reason: 'SELECTION_CHANGED',
+        message: '原 PPT 文本框内容已发生变化，已停止写回以防覆盖错误内容，请重新选中后再试。'
+      };
+    }
+
+    return {
+      ok: false,
+      reason: 'SHAPE_CHANGED',
+      message: '未能定位原 PPT 文本框，请重新选中文字后再试'
+    };
+  }
+
+  function applyWppReplacement(snapshot, newText, app) {
+    if (!app.ActivePresentation) {
+      return { ok: false, reason: 'NO_DOC', message: '未找到活动的 WPS 演示文稿，无法写回' };
+    }
+
+    const target = resolveWppTargetTextRange(app, snapshot);
+    if (!target.ok) return target;
+
+    const wpsText = toWpsWriteText(newText);
+    const suffix = snapshot && snapshot.trailingSuffix ? snapshot.trailingSuffix : '';
+
     try {
-      if (snapshot && snapshot.sourceType === 'ppt_text') {
-        if (sel && sel.Type === 3 && sel.TextRange && sel.TextRange.Length > 0) {
-          sel.TextRange.Text = wpsText + suffix;
-          return { ok: true, mode: 'ppt_text_replace' };
-        }
-        const shape = resolveWppShape(app, snapshot);
-        if (shape && shape.HasTextFrame && shape.TextFrame.TextRange && snapshot.start && snapshot.length) {
-          const chars = shape.TextFrame.TextRange.Characters(snapshot.start, snapshot.length);
-          chars.Text = wpsText + suffix;
-          return { ok: true, mode: 'ppt_text_replace' };
-        }
-      }
-
-      if (snapshot && snapshot.sourceType === 'ppt_table_cell') {
-        const shape = resolveWppShape(app, snapshot);
-        if (shape && shape.HasTable && snapshot.tableRow && snapshot.tableCol) {
-          const cell = shape.Table.Cell(snapshot.tableRow, snapshot.tableCol);
-          cell.Shape.TextFrame.TextRange.Text = wpsText + suffix;
-          return { ok: true, mode: 'ppt_table_replace' };
-        }
-      }
-
-      const shape = resolveWppShape(app, snapshot || {});
-      if (shape && shape.HasTextFrame && shape.TextFrame && shape.TextFrame.TextRange) {
-        shape.TextFrame.TextRange.Text = wpsText + suffix;
-        return { ok: true, mode: 'ppt_shape_replace' };
-      }
-
-      return { ok: false, message: '未能定位原 PPT 文本框，请重新选中文字后再试' };
+      target.textRange.Text = wpsText + suffix;
+      return { ok: true, mode: target.mode };
     } catch (err) {
       return { ok: false, message: `写入 PPT 失败：${err && err.message ? err.message : String(err)}` };
     }
@@ -513,50 +808,24 @@
 
   function insertWppBelow(snapshot, newText, app) {
     if (!app.ActivePresentation) {
-      return { ok: false, message: '未找到活动的 WPS 演示文稿，无法插入' };
+      return { ok: false, reason: 'NO_DOC', message: '未找到活动的 WPS 演示文稿，无法插入' };
     }
 
+    const target = resolveWppTargetTextRange(app, snapshot);
+    if (!target.ok) return target;
+
     const wpsText = toWpsWriteText(newText);
-    const win = app.ActiveWindow;
-    const sel = win && win.Selection;
+    const tr = target.textRange;
 
     try {
-      if (snapshot && snapshot.sourceType === 'ppt_text' && sel && sel.Type === 3 && sel.TextRange) {
-        const tr = sel.TextRange;
-        if (typeof tr.InsertAfter === 'function') {
-          const prefix = tr.Text && tr.Text.endsWith('\r') ? '' : '\r';
-          tr.InsertAfter(prefix + wpsText);
-        } else {
-          const analyzed = analyzeWpsRawText(tr.Text);
-          tr.Text = analyzed.coreRaw + '\r' + wpsText + analyzed.trailingSuffix;
-        }
-        return { ok: true, mode: 'ppt_insert_below' };
+      if (!target.useDirectConcat && typeof tr.InsertAfter === 'function') {
+        const prefix = tr.Text && tr.Text.endsWith('\r') ? '' : '\r';
+        tr.InsertAfter(prefix + wpsText);
+      } else {
+        const analyzed = analyzeWpsRawText(tr.Text);
+        tr.Text = analyzed.coreRaw + '\r' + wpsText + analyzed.trailingSuffix;
       }
-
-      if (snapshot && snapshot.sourceType === 'ppt_table_cell') {
-        const shape = resolveWppShape(app, snapshot);
-        if (shape && shape.HasTable && snapshot.tableRow && snapshot.tableCol) {
-          const tr = shape.Table.Cell(snapshot.tableRow, snapshot.tableCol).Shape.TextFrame.TextRange;
-          const analyzed = analyzeWpsRawText(tr.Text);
-          tr.Text = analyzed.coreRaw + '\r' + wpsText + analyzed.trailingSuffix;
-          return { ok: true, mode: 'ppt_table_insert_below' };
-        }
-      }
-
-      const shape = resolveWppShape(app, snapshot || {});
-      if (shape && shape.HasTextFrame && shape.TextFrame && shape.TextFrame.TextRange) {
-        const tr = shape.TextFrame.TextRange;
-        if (typeof tr.InsertAfter === 'function') {
-          const prefix = tr.Text && tr.Text.endsWith('\r') ? '' : '\r';
-          tr.InsertAfter(prefix + wpsText);
-        } else {
-          const analyzed = analyzeWpsRawText(tr.Text);
-          tr.Text = analyzed.coreRaw + '\r' + wpsText + analyzed.trailingSuffix;
-        }
-        return { ok: true, mode: 'ppt_shape_insert_below' };
-      }
-
-      return { ok: false, message: '未能定位原 PPT 文本框，无法插入到下方' };
+      return { ok: true, mode: target.insertMode };
     } catch (err) {
       return { ok: false, message: `PPT 插入下方失败：${err && err.message ? err.message : String(err)}` };
     }
@@ -579,7 +848,7 @@
   function applyReplacement(snapshot, newText, options, overrideApp) {
     const app = getApp(overrideApp);
     if (!app) {
-      return { ok: false, message: '未检测到 WPS 宿主环境，无法写回' };
+      return { ok: false, reason: 'NO_WPS', message: '未检测到 WPS 宿主环境，无法写回' };
     }
     const hostType = (snapshot && snapshot.hostType) || detectHostType(app);
     if (hostType === 'wpp') {
@@ -591,7 +860,7 @@
   function insertBelow(snapshot, newText, overrideApp) {
     const app = getApp(overrideApp);
     if (!app) {
-      return { ok: false, message: '未检测到 WPS 宿主环境，无法插入' };
+      return { ok: false, reason: 'NO_WPS', message: '未检测到 WPS 宿主环境，无法插入' };
     }
     const hostType = (snapshot && snapshot.hostType) || detectHostType(app);
     if (hostType === 'wpp') {

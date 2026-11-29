@@ -6,7 +6,8 @@ on:
   pull_request:
 
 jobs:
-  test:
+  test-linux:
+    name: Node Tests (Linux · Node ${{ matrix.node-version }})
     runs-on: ubuntu-latest
     strategy:
       matrix:
@@ -22,4 +23,29 @@ jobs:
           node-version: ${{ matrix.node-version }}
 
       - name: Run automated test suite
+        run: npm test
+
+  macos-native:
+    name: macOS Native Build & Tests
+    runs-on: macos-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Compile launchd C socket-activation bridge
+        run: clang -O2 -Wall -Wextra -Werror -o server/launchd-bridge server/launchd-bridge.c
+
+      - name: Compile native Swift WKWebView popup
+        run: swiftc -O -framework Cocoa -framework WebKit -o server/wpsai-popup server/wpsai-popup.swift
+
+      - name: Check macOS shell scripts syntax
+        run: bash -n scripts/install-mac.sh scripts/uninstall-mac.sh scripts/quick-trigger.sh
+
+      - name: Run automated test suite on macOS
         run: npm test

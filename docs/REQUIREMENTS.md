@@ -1,7 +1,7 @@
 # 功能需求与技术架构规格文档（PRD & Architecture Spec）
 
 > **项目名称**：InkPulse（macOS WPS AI 改写与翻译助手）  
-> **版本**：v1.0.0  
+> **版本**：v1.1.0  
 > **适用平台**：macOS（WPS Office 文字 / 演示 PPT / PDF 及任意系统应用）  
 > **技术栈**：Node.js >= 18（零第三方运行时依赖）· Vanilla JS / HTML / CSS · C (`launchd` Socket Bridge) · Swift (`Cocoa` / `WKWebView`)
 
@@ -53,9 +53,9 @@
   - 选中文本时精准捕获起止偏移量（`start` / `end`）；
   - 当光标未框选任何文字（折叠选区 `start === end`）时，自动回退抓取光标所在的**当前段落**；
   - 自动抓取选区前后各最多 **140 字符**作为只读周边上下文（`contextBefore` / `contextAfter`），辅助模型保持语义衔接且禁止模型输出上下文。
-- **格式安全保护与多种写回方式**：
+- **安全写回与防串写校验**：
   - 自动识别并剥离选区末尾的段落符 `\r`、软回车 `\x0b`、换页符 `\f` 及表格单元格结束符 `\u0007`，避免替换正文时误删后续段落或破坏表格结构；
-  - 写回前校验目标区间文本一致性，防止切窗误改其他内容；
+  - 写回及下方插入前均严格校验当前活动文档身份（`FullName` / `Name` / `Path`）及目标区间原文一致性；若文档切换或原文已改动，立即中止并提示重新选择，**禁止退回任意当前选区**；
   - 支持 **原地替换**（`⌘ + Enter`）、**以 WPS 修订模式写入**（临时开启 `doc.TrackRevisions = true` 写入后自动恢复原开关状态，便于在审阅中接受/拒绝）、**下方插入新段落**（适合保留原文做双语对照）；
   - 原生兼容 WPS `⌘ + Z` 撤销栈。
 
@@ -68,8 +68,9 @@
   - 框选文本框内部分文字（`ppSelectionText`）：抓取子选区并将所属文本框前 140 字作为上下文；若光标位于文本框内但未框选文字，则自动回退读取整个文本框内容；
   - 单击选中整个文本框/形状（`ppSelectionShapes`）：直接读取形状完整文本；
   - 选中 PPT 表格单元格（`shape.HasTable`）：自动遍历定位被选中单元格的 `(row, col)`。
-- **防失焦写回与双语 PPT**：
-  - 快照记录 `slideIndex` 与 `shapeName`，弹窗期间即便焦点切离幻灯片仍能重新定位目标形状；
+- **防失焦与跨页防串写**：
+  - 快照完整绑定文稿身份（`FullName` / `Name`）、幻灯片身份（`SlideID` / `SlideIndex`）与形状身份（`Shape.Id` / `Name`）；即便切到其他含同名文本框（如另一页的 `TextBox 1`）的幻灯片，也不会误覆盖错误页面；
+  - 写回及下方插入前再次核对目标文本与原文一致，匹配失败立即中止提示；
   - 支持 **原地替换** 与 **双语插入下方**（在原文本后追加 `\r` + 译文/改写结果，保留原文本框样式快速制作中英双语页）。
 
 ### FR-03：WPS PDF 与 macOS 全局划词悬浮窗
@@ -78,10 +79,10 @@
 - **系统服务注册**：自动在 `~/Library/Services/` 生成两条 macOS Quick Actions 工作流，并尝试写入默认快捷键：
   - `WPS AI 划词翻译.workflow`（建议/默认 `⌃⌥T`）
   - `WPS AI 划词润色.workflow`（建议/默认 `⌃⌥R`）
-- **取词与降级策略**：
+- **取词与防误发旧剪贴板策略**：
   1. 优先读取通过 stdin / CLI 传入的选中文本；
-  2. 其次识别当前前台应用名（自动归类 WPS 为 `WPS (PDF/文档)`），尝试通过 AppleScript 模拟 `⌘ + C` 零复制取词（开启系统「辅助功能」权限时生效），并读取剪贴板 `pbpaste`；
-  3. 若剪贴板仍为空，弹窗内自动展开**手动粘贴/输入框**，粘贴文本即可立即处理。
+  2. 其次识别当前前台应用名（自动归类 WPS 为 `WPS (PDF/文档)`），在模拟 `⌘ + C` 前后读取 macOS `NSPasteboard.changeCount` 校验剪贴板是否真正发生变化；
+  3. 若 `changeCount` 未变化（未选中文字或尚未开启辅助功能权限），脚本标记 `captureStatus = "clipboard_unchanged"` 与 `needsConfirm = true`（链接附带 `auto=0`），**绝不自动发送旧剪贴板内容**，而是先在弹窗顶部展示剪贴板预览供用户编辑/清空/确认后再发送；若剪贴板为空则同样展开手动粘贴框。
 - **原生 Swift 轻量悬浮窗（`wpsai-popup.swift`）**：
   - 基于 `Cocoa` + `WKWebView` 编译为本地单文件二进制，以 `.accessory` 策略运行（不占用 Dock 图标，不污染浏览器标签页）；
   - 窗口自动居中出现在**当前鼠标所在屏幕**，窗口层级设为 `.floating` 且具备 `.moveToActiveSpace` 与 `.fullScreenAuxiliary`（可在全屏应用上方正常弹出）；
@@ -92,11 +93,12 @@
 ### FR-04：三视图流式对比与交互工作台
 
 - **三种实时视图**：
-  1. **差异对比（Diff）**：内置面向中英文混合文本的分词器（英文词/数字成块、中文与标点按字切分、换行独立）+ 公共前后缀裁剪 + `Uint32Array` 扁平 DP LCS 引擎，高亮红删绿增并统计 `+新增 / -删除` 字数；当 `tokensA * tokensB > 2,500,000` 时自动降级为行级对比，防止超长文本卡顿。
+  1. **差异对比（Diff）**：内置面向中英文混合文本的分词器 + 公共前后缀裁剪 + `Uint32Array` 扁平 DP LCS 引擎，对词级与行级 DP 矩阵统一施加 `MAX_DP_CELLS = 1,000,000`（约 4 MB）硬上限，超限时退化为 O(N+M) 无损线性对比；前端增加 80ms 流式节流、结果缓存与按视图按需计算，避免超长文本卡顿与重复计算；未生成前直接预览捕获的原文、来源与当前模型。
   2. **左右对照（Split）**：左侧原文、右侧译文/改写结果，触发翻译模式时自动切换至此视图。
   3. **直接编辑（Edit）**：可随时切换并在文本框中人工微调任意字句后再执行替换或复制。
-- **流式交互体验**：
+- **流式交互与不完整保护**：
   - 通过 SSE（Server-Sent Events）实时流式刷新内容，支持 `thinking` 事件识别推理型大模型（`reasoning_content`）的思考阶段；
+  - 后端检查 `finish_reason`（`length` / `max_tokens` / `content_filter`）和 `[DONE]` 结束标记，异常截断或流提前关闭时触发 `event: incomplete`；弹窗明确提示「结果不完整」、默认阻止误写回，并提供一键「**继续生成**」（通过 `continueFrom` 续写）、「**重新生成**」与「**仍要使用**」显式确认；
   - 支持生成中随时点击「**停止**」中止上游请求（`AbortController` 联动断开）；
   - 支持弹窗内一键切换预设模式、输入自定义要求回车即重新生成、一键「**复制结果**」及翻译模式下的「**复制双语**」。
 
@@ -146,7 +148,7 @@
 | :--- | :--- |
 | **零依赖与体积** | 运行时零第三方 npm 依赖（`dependencies` 为空），仅依赖 Node.js >= 18 内置模块与系统原生工具链（`clang` / `swiftc`） |
 | **资源占用** | 平时 0 进程、0 MB 内存；唤醒后仅运行单 Node 进程，宿主退出后 30 秒自动退出 |
-| **安全与隐私** | 本地服务默认仅绑定 `127.0.0.1`；静态文件服务做 `path.resolve` 路径穿越拦截；配置文件目录 `0700`、文件 `0600`；`GET /api/config` 永不返回明文 `apiKey`（仅返回 `hasApiKey` 与首尾 4 位脱敏 `maskedApiKey`）；JSON 请求体限制 2 MB；划词临时会话 10 分钟 TTL 且最多保留 50 条 |
+| **安全与隐私** | 本地服务仅绑定 `127.0.0.1` 并校验 `Host`、`Origin`、`Sec-Fetch-Site`，禁用 CORS `*`，附加 `X-Frame-Options: DENY`；每次启动生成 32 字节会话令牌 `X-InkPulse-Token`（注入本地 HTML 并以 `0600` 写入 `.session-token`）；配置文件目录 `0700`、文件 `0600`；`GET /api/config` 对 `apiKey` 及敏感 `customHeaders` 全部脱敏；保存的密钥与敏感请求头严格按 Origin 绑定，绝不跨域名转发；JSON 请求体上限 2 MB；划词会话 10 分钟 TTL / 50 条上限 |
 | **鲁棒性** | 瞬时网络错误自动重试、非流式 JSON 自动降级、长文本 Diff 防 O(N×M) 爆炸降级行级对比、WPS 选区漂移前校验 |
 | **可测试性** | 完整覆盖 URL 规范化、配置权限与脱敏、Diff 引擎、WPS/WPP 桥接、静态资源与 XML 校验、HTTP/SSE 代理与自动退出守护 |
 
@@ -218,30 +220,30 @@ sequenceDiagram
 
 ## 6. 本地 HTTP API 契约
 
-基础地址：`http://127.0.0.1:38890`（可通过环境变量 `WPS_AI_HOST`、`WPS_AI_PORT` 调整）。
+基础地址：`http://127.0.0.1:38890`（可通过环境变量 `WPS_AI_HOST`、`WPS_AI_PORT` 调整）。除 `/api/health` 外，所有 `/api/*` 请求均需携带 `X-InkPulse-Token` 请求头并通过同源校验。
 
 | 接口 | 方法 | 说明 | 核心请求参数 / 响应字段 |
 | :--- | :--- | :--- | :--- |
-| `/api/health` | `GET` | 健康检查与运行模式查询 | 返回 `{ ok, service, version, onDemand, hasApiKey, model }` |
-| `/api/config` | `GET` | 读取公开配置（不含明文 Key） | 返回配置字段 + `{ apiKey: "", hasApiKey, maskedApiKey, resolvedEndpoint }` |
-| `/api/config` | `POST` / `PUT` | 保存模型与偏好设置 | 传入 `{ apiUrl, apiKey?, clearApiKey?, model, temperature, maxTokens, timeoutMs, systemPrompt, useTrackRevisions, autoRunOnOpen, customHeaders, presets }`；`apiKey` 留空则保留原密钥 |
-| `/api/models` | `POST` | 拉取上游可用模型列表 | 可传临时 `{ apiUrl, apiKey, customHeaders }` 覆盖；返回 `{ ok, endpoint, models, textModels }` |
-| `/api/test` | `POST` | 测试接口连通性与模型可用性 | 成功返回 `{ ok: true, endpoint, model, reply, elapsedMs }`；429/404/400 时返回 `{ ok: false, error, authVerified, availableModels }` |
-| `/api/chat` | `POST` | SSE 流式改写/翻译代理 | 传入 `{ text, instruction, contextBefore?, contextAfter?, model?, temperature?, maxTokens?, systemPrompt? }`；响应 `text/event-stream`，依次推送 `meta`、`thinking`、`delta`、`done` 或 `error` 事件 |
-| `/api/quick-session` | `POST` | 创建划词浮窗临时会话（TTL 10m） | 传入 `{ text, mode, sourceApp }`；返回 `{ ok, id, url }` |
-| `/api/quick-session/:id` | `GET` | 浮窗拉取划词原文与模式 | 返回 `{ ok, id, text, mode, sourceApp, createdAt }` |
+| `/api/health` | `GET` | 健康检查与运行模式查询（免鉴权，不暴露模型/密钥状态） | 返回 `{ ok, service, name, version, onDemand }` |
+| `/api/config` | `GET` | 读取公开配置（不含明文 Key 与敏感头原文） | 返回配置字段 + `{ apiKey: "", hasApiKey, maskedApiKey, customHeaders(脱敏), sensitiveHeaderNames, apiOrigin, resolvedEndpoint }` |
+| `/api/config` | `POST` / `PUT` | 保存模型与偏好设置 | 传入配置项；同源未传 `apiKey` 保留原密钥，**更换域名且未传新 `apiKey` 时自动清空旧密钥并丢弃旧敏感头** |
+| `/api/models` | `POST` | 拉取上游可用模型列表 | 可传临时 `{ apiUrl, apiKey, customHeaders }`；仅在目标域名与已保存域名一致时才自动复用已保存凭据；返回 `{ ok, endpoint, models, textModels }` |
+| `/api/test` | `POST` | 测试接口连通性与模型可用性 | 同源复用凭据、跨源绝不转发旧凭据；成功返回 `{ ok: true, endpoint, model, reply, elapsedMs }`；429/404/400 时返回 `{ ok: false, error, authVerified, availableModels }` |
+| `/api/chat` | `POST` | SSE 流式改写/翻译代理（严格仅用已保存地址与凭据） | 传入 `{ text, instruction, contextBefore?, contextAfter?, continueFrom?, model?, temperature?, maxTokens?, systemPrompt? }`；响应 `text/event-stream`，依次推送 `meta`、`thinking`、`delta`、`done` / `incomplete` 或 `error` 事件 |
+| `/api/quick-session` | `POST` | 创建划词浮窗临时会话（TTL 10m） | 传入 `{ text, mode, sourceApp, captureStatus?, needsConfirm? }`；返回 `{ ok, id, captureStatus, needsConfirm, url }` |
+| `/api/quick-session/:id` | `GET` | 浮窗拉取划词原文、模式与确认标志 | 返回 `{ ok, id, text, mode, sourceApp, captureStatus, needsConfirm, createdAt }` |
 
 ---
 
 ## 7. 测试与质量保证
 
-通过 `npm test` 运行内置零依赖测试套件（`tests/run-tests.js`），覆盖 5 大模块共 11 项自动化用例：
+通过 `npm test` 运行内置零依赖测试套件（`tests/run-tests.js`），覆盖 5 大模块共 14 项自动化用例（并在 GitHub Actions 上同步验证 Linux Node 20/22 与 macOS 原生 C/Swift 编译）：
 
-1. **URL 规范化与配置存储**：Base URL / 版本路径 / 完整路径 / `#raw`、`/models` 推导、`0600` 文件权限、API Key 脱敏、历史配置自动合并翻译预设。
-2. **中英文混合 Diff 引擎**：中英混排准确重建原文与新文、无改动判定。
-3. **WPS / WPP 桥接层**：尾部 `\r` 与表格 `\u0007` 保护、选区替换不影响后续段落、光标折叠自动抓当前段落、PPT 部分选区 / 整框 / 表格单元格读写与双语插入。
-4. **插件清单与静态资源完整性**：`ribbon.xml` 唯一 ID 与 Writer+PPT 右键菜单校验、`publish.xml` 包含 `wps` + `wpp`、11 枚 PNG 图标存在性检查。
-5. **本地服务与 SSE 代理端到端测试**：静态资源、配置持久化、连接测试与 429 智能诊断、`/models` 拉取、SSE 流式转发、非流式 JSON 回退、`/api/quick-session`、401 错误透传及按需自动退出守卫。
+1. **URL 规范化、配置存储与凭据脱敏**：Base URL / 版本路径 / 完整路径 / `#raw`、`/models` 推导、Origin 一致性判定、`0600` 文件权限、API Key 与敏感 `customHeaders` 脱敏及跨源隔离、旧配置预设自动合并。
+2. **中英文混合 Diff 引擎与长文本上限**：中英混排准确重建、无改动判定、2,500 行大文本硬上限快速退化为无损线性对比。
+3. **WPS / WPP 桥接与防串写安全测试**：尾部 `\r` 与表格 `\u0007` 保护、选区替换与光标折叠抓段落、Writer 切文档/选区变化中止写回（不退回当前选区）、PPT 切文稿/切页同名文本框（`TextBox 1`）不串写及改后复验拦截。
+4. **插件清单、脚本语法与静态资源完整性**：`ribbon.xml` 唯一 ID 与 Writer+PPT 右键菜单、`publish.xml` 包含 `wps` + `wpp`、11 枚 PNG 图标、`bash -n` 校验与 `changeCount` / 鉴权头检查、Quick Action 生成。
+5. **本地服务鉴权、防密钥转发与 SSE 端到端测试**：未鉴权 401 / 跨站 403、HTML 注入令牌与 `0600` 令牌文件、跨源 `apiUrl` 覆盖零密钥/零敏感头泄露、`/api/chat` 拒绝目标地址覆盖、`finish_reason=length` 与断流无 `[DONE]` 触发 `incomplete`、`continueFrom` 续写、`clipboard_unchanged` 强制 `auto=0` 预览确认及按需退出守卫。
 
 ---
 

@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>AI 改写与翻译确认</title>
+  <title>InkPulse · AI 改写与翻译确认</title>
   <link rel="stylesheet" href="css/app.css" />
   <script src="js/util.js"></script>
   <script src="js/prompts.js"></script>
@@ -17,6 +17,7 @@
       <div class="topbar-left">
         <h1 id="appTitle" class="app-title">AI 改写确认</h1>
         <span id="sourceBadge" class="badge badge-info">准备中…</span>
+        <span id="modelBadge" class="badge badge-model hidden"></span>
       </div>
       <div class="topbar-right">
         <div class="segmented" role="tablist" aria-label="视图切换">
@@ -46,16 +47,23 @@
     <main class="main-body">
       <div id="alertBox" class="alert hidden">
         <span id="alertMessage"></span>
-        <button id="btnAlertSettings" class="btn btn-sm hidden" type="button">去配置 URL / Key</button>
+        <div class="alert-actions">
+          <button id="btnAlertContinue" class="btn btn-primary btn-sm hidden" type="button">继续生成</button>
+          <button id="btnAlertAccept" class="btn btn-sm hidden" type="button">仍要使用</button>
+          <button id="btnAlertSettings" class="btn btn-sm hidden" type="button">去配置 URL / Key</button>
+        </div>
       </div>
 
-      <!-- Editable source input shown in quick-popup mode when clipboard/selection was empty -->
+      <!-- Editable source input shown in quick-popup mode when clipboard didn't update or selection was empty -->
       <div id="quickSourceBox" class="quick-source-box hidden">
-        <div style="display: flex; align-items: center; justify-content: space-between; gap: 8px;">
-          <span style="font-size: 12px; font-weight: 600; color: var(--text-secondary);">粘贴或输入待处理文本（如从 WPS PDF 复制的段落）</span>
-          <button id="btnRunSourceText" class="btn btn-primary btn-sm" type="button">开始处理</button>
+        <div style="display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap;">
+          <span id="quickSourceLabel" style="font-size: 12px; font-weight: 600; color: var(--text-secondary);">粘贴或确认待处理文本（如从 WPS PDF 复制的段落）</span>
+          <div style="display: flex; gap: 6px; align-items: center;">
+            <button id="btnClearSourceText" class="btn btn-sm" type="button">清空</button>
+            <button id="btnRunSourceText" class="btn btn-primary btn-sm" type="button">确认并开始处理</button>
+          </div>
         </div>
-        <textarea id="quickSourceInput" class="textarea" placeholder="按 ⌘+V 粘贴需要翻译或润色的文本，然后点击「开始处理」…"></textarea>
+        <textarea id="quickSourceInput" class="textarea" placeholder="按 ⌘+V 粘贴需要翻译或润色的文本，确认无误后点击「确认并开始处理」…"></textarea>
       </div>
 
       <div class="preview-card">
@@ -72,7 +80,7 @@
 
         <!-- View 1: Inline Diff -->
         <div id="viewDiff" class="preview-content">
-          <div class="empty-placeholder">正在连接大模型生成结果…</div>
+          <div class="empty-placeholder">正在读取原文…</div>
         </div>
 
         <!-- View 2: Side by Side -->
@@ -108,6 +116,7 @@
       </div>
       <div class="footer-right">
         <button id="btnCancel" class="btn" type="button">取消 (Esc)</button>
+        <button id="btnContinue" class="btn hidden" type="button">继续生成</button>
         <button id="btnRetry" class="btn" type="button" disabled>重新生成</button>
         <button id="btnInsertBelow" class="btn" type="button" disabled title="保留原文，将结果作为新段落插入在下方（适合中英双语对照）">插入下方</button>
         <button id="btnConfirm" class="btn btn-primary" type="button" disabled>✓ 确认替换 (⌘↵)</button>

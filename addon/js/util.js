@@ -62,6 +62,31 @@
     return 'http://127.0.0.1:38890';
   }
 
+  function getAuthToken() {
+    try {
+      const meta = global.document && global.document.querySelector('meta[name="inkpulse-token"]');
+      return meta ? String(meta.getAttribute('content') || '').trim() : '';
+    } catch (_) {
+      return '';
+    }
+  }
+
+  function apiHeaders(extra) {
+    const headers = Object.assign({}, extra || {});
+    const token = getAuthToken();
+    if (token) {
+      headers['X-InkPulse-Token'] = token;
+    }
+    return headers;
+  }
+
+  function apiFetch(urlPath, init) {
+    const opts = Object.assign({}, init || {});
+    opts.headers = apiHeaders(opts.headers);
+    const url = /^https?:\/\//i.test(urlPath) ? urlPath : `${getApiBase()}${urlPath}`;
+    return global.fetch(url, opts);
+  }
+
   function storageSet(key, value) {
     const serialized = typeof value === 'string' ? value : JSON.stringify(value);
     try {
@@ -157,6 +182,9 @@
     isWpsEnv,
     getBaseUrl,
     getApiBase,
+    getAuthToken,
+    apiHeaders,
+    apiFetch,
     storageSet,
     storageGet,
     storageGetJson,
