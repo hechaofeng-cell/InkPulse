@@ -23,6 +23,7 @@
         </group>
 
         <group id="wpsAiConfigGroup" label="模型设置">
+          <button id="btnSidebar" label="翻译侧边栏" size="large" onAction="OnAction" getImage="GetImage" getEnabled="GetEnabled" />
           <button id="btnSettings" label="接口与密钥" size="large" onAction="OnAction" getImage="GetImage" getEnabled="GetEnabled" />
         </group>
       </tab>
