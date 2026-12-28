@@ -14,12 +14,14 @@
     zh2en: 'images/zh2en.png',
     en2zh: 'images/en2zh.png',
     custom: 'images/custom.png',
-    settings: 'images/settings.png'
+    settings: 'images/settings.png',
+    sidebar: 'images/sidebar.png'
   };
 
   function resolveActionFromControlId(controlId) {
     const id = String(controlId || 'btnPolish');
     if (/Settings$/i.test(id)) return { type: 'settings' };
+    if (/Sidebar$/i.test(id)) return { type: 'sidebar' };
     if (/TranslateQuick$|Translate$/i.test(id)) return { type: 'rewrite', mode: 'translate', autoRun: true };
     if (/Zh2En$/i.test(id)) return { type: 'rewrite', mode: 'zh2en', autoRun: true };
     if (/En2Zh$/i.test(id)) return { type: 'rewrite', mode: 'en2zh', autoRun: true };
@@ -46,8 +48,35 @@
     global.open(url, '_blank', `width=${width},height=${height}`);
   }
 
+  function openSidebar(toggle) {
+    try {
+      const app = global.WpsAiUtil.getWpsApp();
+      if (!app || typeof app.CreateTaskPane !== 'function') return false;
+      const key = 'wpsAiRewriter.taskpaneId.' + global.WpsAiUtil.getHostType(app);
+      let pane = null;
+      const savedId = global.WpsAiUtil.storageGet(key);
+      if (savedId) {
+        try {
+          pane = app.GetTaskPane(Number(savedId));
+          if (pane) void pane.Visible;
+        } catch (_) {
+          pane = null;
+        }
+      }
+      if (!pane) {
+        pane = app.CreateTaskPane(global.WpsAiUtil.getBaseUrl() + 'taskpane.html', 'AI 翻译');
+        global.WpsAiUtil.storageSet(key, String(pane.ID));
+      }
+      pane.Visible = toggle ? !pane.Visible : true;
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
   function OnAddinLoad(ribbonUI) {
     global.wpsAiRibbonUI = ribbonUI;
+    setTimeout(() => openSidebar(false), 800);
     return true;
   }
 
@@ -64,12 +93,18 @@
     if (id.includes('AiMenu')) return ICON_MAP.polish;
     const action = resolveActionFromControlId(id);
     if (action.type === 'settings') return ICON_MAP.settings;
+    if (action.type === 'sidebar') return ICON_MAP.sidebar;
     return ICON_MAP[action.mode] || ICON_MAP.polish;
   }
 
   function OnAction(control) {
     const id = control && control.Id ? String(control.Id) : 'btnPolish';
     const action = resolveActionFromControlId(id);
+
+    if (action.type === 'sidebar') {
+      if (!openSidebar(true)) alert('当前 WPS 版本不支持侧边栏，请改用右键菜单翻译。');
+      return true;
+    }
 
     if (action.type === 'settings') {
       showWpsDialog('settings.html', 'AI 改写助手 · 模型与接口设置', 640, 640, true);

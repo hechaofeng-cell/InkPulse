@@ -1,0 +1,50 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>AI 翻译侧边栏</title>
+  <script src="js/util.js"></script>
+  <script src="js/prompts.js"></script>
+  <script src="js/wps-bridge.js"></script>
+  <script src="js/taskpane.js"></script>
+  <style>
+    * { box-sizing: border-box; }
+    body { margin: 0; padding: 12px; font-family: -apple-system, BlinkMacSystemFont, 'PingFang SC', sans-serif; font-size: 13px; color: #1f2937; background: #f8fafc; }
+    .row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 8px; }
+    h1 { font-size: 14px; margin: 0 0 10px; }
+    select, button { font-size: 12px; padding: 4px 8px; border-radius: 6px; border: 1px solid #d1d5db; background: #fff; cursor: pointer; }
+    button.primary { background: #2563eb; color: #fff; border-color: #2563eb; }
+    label { font-size: 12px; color: #4b5563; display: flex; align-items: center; gap: 4px; }
+    .card { background: #fff; border: 1px solid #e5e7eb; border-radius: 8px; padding: 10px; margin-bottom: 10px; }
+    .card h2 { margin: 0 0 6px; font-size: 12px; color: #6b7280; font-weight: 600; }
+    .text { white-space: pre-wrap; word-break: break-word; line-height: 1.6; min-height: 24px; user-select: text; -webkit-user-select: text; }
+    .result { color: #0f172a; font-size: 14px; }
+    #status { font-size: 12px; color: #6b7280; margin-bottom: 8px; }
+    #error { display: none; background: #fef2f2; color: #b91c1c; border: 1px solid #fecaca; border-radius: 8px; padding: 8px; margin-bottom: 10px; font-size: 12px; }
+  </style>
+</head>
+<body>
+  <h1>AI 翻译（选中即译）</h1>
+  <div class="row">
+    <select id="modeSelect">
+      <option value="translate">智能互译</option>
+      <option value="en2zh">英译中</option>
+      <option value="zh2en">中译英</option>
+    </select>
+    <label><input type="checkbox" id="chkAuto" checked /> 选中自动翻译</label>
+    <label><input type="checkbox" id="chkWhole" /> 含整个文本框/段落</label>
+  </div>
+  <div class="row">
+    <button id="btnNow" class="primary">立即翻译</button>
+    <button id="btnCopy">复制译文</button>
+    <button id="btnReplace">替换原文</button>
+    <button id="btnBelow">插入下方</button>
+    <button id="btnSettings">设置</button>
+  </div>
+  <div id="status">等待选中文字…</div>
+  <div id="error"></div>
+  <div class="card"><h2>原文</h2><div id="source" class="text"></div></div>
+  <div class="card"><h2>译文</h2><div id="result" class="text result"></div></div>
+</body>
+</html>
