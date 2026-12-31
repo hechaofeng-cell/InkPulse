@@ -97,6 +97,16 @@ function sdSparkle(px, py, cx, cy, r) {
 }
 
 const ICONS = {
+  read: {
+    top: '#8b5cf6',
+    bottom: '#5b21b6',
+    glyph(x, y) {
+      const speaker = x >= -0.51 && x <= -0.06 && Math.abs(y) <= Math.max(0.16, x + 0.51);
+      const wave = x > 0 && Math.abs(y) < (x + 0.14) * 1.1 &&
+        Math.min(sdRing(x, y, -0.14, 0, 0.36, 0.055), sdRing(x, y, -0.14, 0, 0.6, 0.055)) <= 0;
+      return speaker || wave;
+    }
+  },
   polish: {
     top: '#3b82f6',
     bottom: '#1d4ed8',

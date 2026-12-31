@@ -16,6 +16,8 @@ const {
 } = require('./config-store');
 const { fetchModels, streamRewrite, testConnection } = require('./llm-proxy');
 
+const { serveSpeech } = require('./speech');
+
 const DEFAULT_HOST = process.env.WPS_AI_HOST || '127.0.0.1';
 const DEFAULT_PORT = Number(process.env.WPS_AI_PORT || 38890);
 const ADDON_DIR = path.resolve(__dirname, '..', 'addon');
@@ -364,7 +366,7 @@ function createServer(options = {}) {
           ok: true,
           service: 'wps-ai-rewriter',
           name: 'InkPulse',
-          version: '1.1.0',
+          version: '1.2.0',
           onDemand: process.env.WPS_AI_ON_DEMAND === '1'
         });
         return;
@@ -443,6 +445,11 @@ function createServer(options = {}) {
             availableModels: Array.isArray(testErr?.availableModels) ? testErr.availableModels : []
           });
         }
+        return;
+      }
+
+      if (pathname === '/api/speech' && req.method === 'POST') {
+        await serveSpeech(res, await readJsonBody(req), sendJson);
         return;
       }
 

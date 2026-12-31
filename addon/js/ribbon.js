@@ -4,6 +4,7 @@
   const STORAGE_KEY_TASK = 'wpsAiRewriter.pendingTask';
 
   const ICON_MAP = {
+    read: 'images/read.png',
     polish: 'images/polish.png',
     fix: 'images/fix.png',
     concise: 'images/concise.png',
@@ -19,6 +20,7 @@
 
   function resolveActionFromControlId(controlId) {
     const id = String(controlId || 'btnPolish');
+    if (/Read$/i.test(id)) return { type: 'read', mode: 'read', autoRun: false };
     if (/Settings$/i.test(id)) return { type: 'settings' };
     if (/TranslateQuick$|Translate$/i.test(id)) return { type: 'rewrite', mode: 'translate', autoRun: true };
     if (/Zh2En$/i.test(id)) return { type: 'rewrite', mode: 'zh2en', autoRun: true };
@@ -78,7 +80,7 @@
 
     const captured = global.WpsAiBridge.captureSelection();
     if (!captured.ok) {
-      alert(captured.message || '请先在文档或 PPT 中选中需要修改/翻译的文字');
+      alert(captured.message || '请先在文档或 PPT 中选中需要处理的文字');
       return false;
     }
 
@@ -91,6 +93,11 @@
     };
 
     global.WpsAiUtil.storageSet(STORAGE_KEY_TASK, task);
+
+    if (action.type === 'read') {
+      showWpsDialog(`dialog.html?mode=read&t=${task.id}`, 'AI 朗读', 620, 450, true);
+      return true;
+    }
 
     const isTrans = global.WpsAiPrompts && global.WpsAiPrompts.isTranslateMode(action.mode);
     const title = isTrans ? 'AI 翻译对比确认' : 'AI 改写对比确认';

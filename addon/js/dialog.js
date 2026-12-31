@@ -890,6 +890,11 @@
       tab.addEventListener('click', () => switchView(tab.dataset.view, true));
     }
 
+    document.getElementById('btnRead').addEventListener('click', () => {
+      const original = state.needsSourceConfirm ? els.quickSourceInput.value : state.snapshot?.text;
+      global.openReader(original, state.isStreaming ? '' : state.revisedText, false);
+    });
+
     els.viewEdit.addEventListener('input', () => {
       state.revisedText = els.viewEdit.value;
       if (state.isIncomplete) {
@@ -991,6 +996,7 @@
     });
 
     document.addEventListener('keydown', (e) => {
+      if (document.getElementById('reader').open) return;
       if (e.key === 'Escape') {
         e.preventDefault();
         els.btnCancel.click();
@@ -1011,6 +1017,13 @@
 
     const modeParam = Util.getQueryParam('mode') || 'polish';
     const autoParam = Util.getQueryParam('auto');
+    if (modeParam === 'read') {
+      document.querySelector('.app-shell').classList.add('hidden');
+      const task = Util.storageGetJson(STORAGE_KEY_TASK);
+      const snapshot = task && task.id === Util.getQueryParam('t') ? task.snapshot : Bridge.captureSelection();
+      global.openReader(snapshot?.ok ? snapshot.text : '', '', true);
+      return;
+    }
     state.activeMode = modeParam;
 
     await loadSnapshot();

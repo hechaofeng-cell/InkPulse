@@ -1,7 +1,7 @@
 # 功能需求与技术架构规格文档（PRD & Architecture Spec）
 
 > **项目名称**：InkPulse（macOS WPS AI 改写与翻译助手）  
-> **版本**：v1.1.0  
+> **版本**：v1.2.0<br>
 > **适用平台**：macOS（WPS Office 文字 / 演示 PPT / PDF 及任意系统应用）  
 > **技术栈**：Node.js >= 18（零第三方运行时依赖）· Vanilla JS / HTML / CSS · C (`launchd` Socket Bridge) · Swift (`Cocoa` / `WKWebView`)
 
@@ -140,6 +140,11 @@
   - 支持 `--no-socket` 参数跳过按需触发器改用手动 `npm start`。
 - **卸载脚本（`npm run uninstall-mac`）**：移除 LaunchAgent、系统 Quick Actions 服务及 `publish.xml` 中自身条目；默认保留 `~/.wps-ai-rewriter/config.json`，传入 `--purge-config` 时一并清理。
 
+### FR-09：选区与译文的本地朗读
+
+- WPS 文字与演示提供工具栏和右键入口，对照窗口支持切换原文与生成结果。
+- Mac 本地合成语音，按段识别中英文，支持选择音色、倍速、暂停、继续和停止。播放当前段时预先合成下一段，关闭窗口时取消请求。
+
 ---
 
 ## 4. 非功能需求（Non-Functional Requirements）
@@ -229,6 +234,7 @@ sequenceDiagram
 | `/api/config` | `POST` / `PUT` | 保存模型与偏好设置 | 传入配置项；同源未传 `apiKey` 保留原密钥，**更换域名且未传新 `apiKey` 时自动清空旧密钥并丢弃旧敏感头** |
 | `/api/models` | `POST` | 拉取上游可用模型列表 | 可传临时 `{ apiUrl, apiKey, customHeaders }`；仅在目标域名与已保存域名一致时才自动复用已保存凭据；返回 `{ ok, endpoint, models, textModels }` |
 | `/api/test` | `POST` | 测试接口连通性与模型可用性 | 同源复用凭据、跨源绝不转发旧凭据；成功返回 `{ ok: true, endpoint, model, reply, elapsedMs }`；429/404/400 时返回 `{ ok: false, error, authVerified, availableModels }` |
+| `/api/speech` | `POST` | 本地朗读 | 输入 `{ text, voice }`，每次最多 600 个 UTF-16 代码单元，返回 `audio/wav`。客户端自动分段。 |
 | `/api/chat` | `POST` | SSE 流式改写/翻译代理（严格仅用已保存地址与凭据） | 传入 `{ text, instruction, contextBefore?, contextAfter?, continueFrom?, model?, temperature?, maxTokens?, systemPrompt? }`；响应 `text/event-stream`，依次推送 `meta`、`thinking`、`delta`、`done` / `incomplete` 或 `error` 事件 |
 | `/api/quick-session` | `POST` | 创建划词浮窗临时会话（TTL 10m） | 传入 `{ text, mode, sourceApp, captureStatus?, needsConfirm? }`；返回 `{ ok, id, captureStatus, needsConfirm, url }` |
 | `/api/quick-session/:id` | `GET` | 浮窗拉取划词原文、模式与确认标志 | 返回 `{ ok, id, text, mode, sourceApp, captureStatus, needsConfirm, createdAt }` |

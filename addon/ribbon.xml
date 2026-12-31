@@ -9,6 +9,10 @@
           <button id="btnConcise" label="精简提炼" size="large" onAction="OnAction" getImage="GetImage" getEnabled="GetEnabled" />
         </group>
 
+        <group id="wpsAiSpeechGroup" label="语音">
+          <button id="btnRead" label="AI 朗读" size="large" onAction="OnAction" getImage="GetImage" getEnabled="GetEnabled" />
+        </group>
+
         <group id="wpsAiTranslateGroup" label="AI 翻译">
           <button id="btnTranslate" label="智能互译" size="large" onAction="OnAction" getImage="GetImage" getEnabled="GetEnabled" />
           <button id="btnZh2En" label="中译英" size="large" onAction="OnAction" getImage="GetImage" getEnabled="GetEnabled" />
@@ -35,6 +39,7 @@
       <menuSeparator id="ctxTextSepTop" />
       <button id="ctxTextPolishQuick" label="AI 一键润色" onAction="OnAction" getImage="GetImage" visible="true" />
       <button id="ctxTextTranslateQuick" label="AI 智能翻译" onAction="OnAction" getImage="GetImage" visible="true" />
+      <button id="ctxTextRead" label="AI 朗读" onAction="OnAction" getImage="GetImage" visible="true" />
       <menu id="ctxTextAiMenu" label="AI 改写与翻译" getImage="GetImage">
         <button id="ctxTextPolish" label="智能润色" onAction="OnAction" getImage="GetImage" />
         <button id="ctxTextFix" label="语法纠错" onAction="OnAction" getImage="GetImage" />
@@ -58,6 +63,7 @@
       <menuSeparator id="ctxTableSepTop" />
       <button id="ctxTablePolishQuick" label="AI 一键润色" onAction="OnAction" getImage="GetImage" visible="true" />
       <button id="ctxTableTranslateQuick" label="AI 智能翻译" onAction="OnAction" getImage="GetImage" visible="true" />
+      <button id="ctxTableRead" label="AI 朗读" onAction="OnAction" getImage="GetImage" visible="true" />
       <menu id="ctxTableAiMenu" label="AI 改写与翻译" getImage="GetImage">
         <button id="ctxTablePolish" label="智能润色" onAction="OnAction" getImage="GetImage" />
         <button id="ctxTableFix" label="语法纠错" onAction="OnAction" getImage="GetImage" />
@@ -81,6 +87,7 @@
       <menuSeparator id="ctxListSepTop" />
       <button id="ctxListPolishQuick" label="AI 一键润色" onAction="OnAction" getImage="GetImage" visible="true" />
       <button id="ctxListTranslateQuick" label="AI 智能翻译" onAction="OnAction" getImage="GetImage" visible="true" />
+      <button id="ctxListRead" label="AI 朗读" onAction="OnAction" getImage="GetImage" visible="true" />
       <menu id="ctxListAiMenu" label="AI 改写与翻译" getImage="GetImage">
         <button id="ctxListPolish" label="智能润色" onAction="OnAction" getImage="GetImage" />
         <button id="ctxListFix" label="语法纠错" onAction="OnAction" getImage="GetImage" />
@@ -104,6 +111,7 @@
       <menuSeparator id="ctxPptTextSepTop" />
       <button id="ctxPptTextPolishQuick" label="AI 一键润色" onAction="OnAction" getImage="GetImage" visible="true" />
       <button id="ctxPptTextTranslateQuick" label="AI 智能翻译" onAction="OnAction" getImage="GetImage" visible="true" />
+      <button id="ctxPptTextRead" label="AI 朗读" onAction="OnAction" getImage="GetImage" visible="true" />
       <menu id="ctxPptTextAiMenu" label="AI 改写与翻译" getImage="GetImage">
         <button id="ctxPptTextPolish" label="智能润色" onAction="OnAction" getImage="GetImage" />
         <button id="ctxPptTextFix" label="语法纠错" onAction="OnAction" getImage="GetImage" />
@@ -127,6 +135,7 @@
       <menuSeparator id="ctxPptShapeSepTop" />
       <button id="ctxPptShapePolishQuick" label="AI 一键润色文本框" onAction="OnAction" getImage="GetImage" visible="true" />
       <button id="ctxPptShapeTranslateQuick" label="AI 智能翻译文本框" onAction="OnAction" getImage="GetImage" visible="true" />
+      <button id="ctxPptShapeRead" label="AI 朗读" onAction="OnAction" getImage="GetImage" visible="true" />
       <menu id="ctxPptShapeAiMenu" label="AI 改写与翻译" getImage="GetImage">
         <button id="ctxPptShapePolish" label="智能润色" onAction="OnAction" getImage="GetImage" />
         <button id="ctxPptShapeFix" label="语法纠错" onAction="OnAction" getImage="GetImage" />

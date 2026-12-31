@@ -266,7 +266,7 @@
       const data = await resp.json();
       state.serverHealthy = Boolean(resp.ok && data.ok);
       els.stepServerDesc.textContent = state.serverHealthy
-        ? `本地服务正常（v${data.version || '1.1.0'} · ${data.onDemand ? 'launchd 按需唤醒模式' : '手动前台模式'}）。`
+        ? `本地服务正常（v${data.version || '1.2.0'} · ${data.onDemand ? 'launchd 按需唤醒模式' : '手动前台模式'}）。`
         : '本地服务响应异常，请检查端口或日志。';
     } catch (_) {
       state.serverHealthy = false;

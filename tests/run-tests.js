@@ -560,7 +560,7 @@ async function run() {
 
   console.log('\n[4/5] ribbon.xml、publish.xml、脚本语法与静态图标资源完整性校验');
 
-  await test('ribbon.xml supports Writer+PPT context menus, unique IDs, publish.xml has wps+wpp, and all 11 PNG icons exist', () => {
+  await test('ribbon.xml supports Writer+PPT context menus, unique IDs, publish.xml has wps+wpp, and all 12 PNG icons exist', () => {
     const xml = fs.readFileSync(path.join(ROOT, 'addon', 'ribbon.xml'), 'utf8');
     assert.ok(xml.includes('http://schemas.microsoft.com/office/2009/07/customui'));
     assert.ok(xml.includes('idMso="ContextMenuText"'));
@@ -569,6 +569,8 @@ async function run() {
     assert.ok(xml.includes('idMso="ContextMenuTextEdit"'));
     assert.ok(xml.includes('idMso="ContextMenuShape"'));
     assert.ok(xml.includes('id="btnTranslate"'));
+    assert.ok(xml.includes('id="btnRead"'));
+    assert.strictEqual((xml.match(/id="ctx\w+Read"/g) || []).length, 5);
 
     const ids = [...xml.matchAll(/\bid="([^"]+)"/g)].map((m) => m[1]);
     const unique = new Set(ids);
@@ -579,6 +581,7 @@ async function run() {
     assert.ok(publishXml.includes('type="wpp"'), 'publish.xml 缺少 type="wpp"');
 
     const expectedIcons = [
+      'read',
       'polish',
       'fix',
       'concise',
@@ -797,6 +800,21 @@ async function run() {
       assert.strictEqual(savedCfg.apiKey, '');
       assert.strictEqual(savedCfg.customHeaders['X-Org-Token'], 'team••••lpha');
       assert.strictEqual(savedCfg.customHeaders['X-App'], 'InkPulse');
+
+      const speech = (body, headers = authHeaders) => fetch(`${base}/api/speech`, {
+        method: 'POST', headers, body: JSON.stringify(body)
+      });
+      const sample = { voice: 'siri-zh', text: '朗读测试' };
+      assert.strictEqual((await speech(sample, {})).status, 401);
+      assert.strictEqual((await speech({ ...sample, text: 'a'.repeat(601) })).status, 400);
+      assert.strictEqual((await speech({ ...sample, voice: 'nova' })).status, 400);
+      if (process.platform === 'darwin') {
+        const wav = await speech({ text: 'Hello', voice: 'Samantha' });
+        assert.strictEqual(wav.headers.get('content-type'), 'audio/wav');
+        const bytes = Buffer.from(await wav.arrayBuffer());
+        assert.strictEqual(bytes.toString('ascii', 0, 4), 'RIFF');
+        assert.ok(bytes.length > 44);
+      }
 
       // 5. EXPLOIT REGRESSION: Overriding apiUrl to attacker origin on /api/test, /api/models, /api/chat
       //    MUST NEVER forward saved apiKey or saved X-Org-Token!

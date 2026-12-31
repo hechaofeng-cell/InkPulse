@@ -73,6 +73,7 @@
             <span id="diffSummary"></span>
           </div>
           <div style="display: flex; gap: 6px; align-items: center;">
+            <button id="btnRead" class="btn btn-sm" type="button">AI 朗读</button>
             <button id="btnCopyBilingual" class="btn btn-sm hidden" type="button" disabled>复制双语</button>
             <button id="btnCopyResult" class="btn btn-sm" type="button" disabled>复制结果</button>
           </div>
@@ -124,6 +125,43 @@
     </footer>
   </div>
 
+  <dialog id="reader" aria-labelledby="readerTitle">
+    <header class="topbar">
+      <h1 class="app-title" id="readerTitle">AI 朗读</h1>
+      <select id="readTarget" class="btn btn-sm" aria-label="朗读内容">
+        <option value="source">原文</option>
+        <option value="result">生成结果</option>
+      </select>
+      <button id="readClose" class="btn btn-sm" type="button">关闭 (Esc)</button>
+    </header>
+    <div class="reader-options">
+      <select id="readVoice" class="btn" aria-label="音色">
+        <option value="auto">Siri · 自动识别中英文</option>
+        <option value="siri-zh">Siri · 普通话</option>
+        <option value="siri-us">Siri · 美式英语</option>
+        <option value="siri-uk">Siri · 英式英语</option>
+        <option value="Tingting">系统 · 普通话</option>
+        <option value="Samantha">系统 · 美式英语</option>
+      </select>
+      <select id="readSpeed" class="btn" aria-label="语速">
+        <option value="0.75">0.75 倍速</option>
+        <option value="1" selected>1 倍速</option>
+        <option value="1.25">1.25 倍速</option>
+        <option value="1.5">1.5 倍速</option>
+        <option value="2">2 倍速</option>
+      </select>
+    </div>
+    <div id="readNotice">朗读在这台 Mac 上完成，无需 API 密钥。</div>
+    <div id="readText" tabindex="0"></div>
+    <footer class="footer">
+      <span id="readStatus" role="status"></span>
+      <div class="footer-right">
+        <button id="readStop" class="btn" disabled>停止</button>
+        <button id="readPlay" class="btn btn-primary">开始朗读</button>
+      </div>
+    </footer>
+  </dialog>
+  <script src="js/reader.js"></script>
   <script src="js/dialog.js"></script>
 </body>
 </html>
