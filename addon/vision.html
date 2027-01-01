@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>InkPulse · AI 识图</title>
+  <link rel="stylesheet" href="css/app.css">
+  <link rel="stylesheet" href="css/vision.css">
+  <script defer src="js/util.js"></script>
+  <script defer src="js/wps-bridge.js"></script>
+  <script defer src="js/formula.js"></script>
+  <script defer src="vendor/mathjax/tex-svg.js"></script>
+  <script defer src="js/vision.js"></script>
+</head>
+<body>
+  <header class="topbar">
+    <h1 class="app-title">AI 识图</h1>
+    <div id="modes" class="segmented" aria-label="识别模式">
+      <button data-mode="auto">图文</button><button data-mode="text">文字</button>
+      <button data-mode="formula">公式</button><button data-mode="table">表格</button>
+      <button data-mode="translate">翻译</button><button data-mode="explain">解析</button>
+    </div>
+    <button id="pin" class="btn btn-sm" aria-pressed="false" hidden>置顶</button>
+    <button id="settings" class="btn btn-sm">模型设置</button>
+  </header>
+  <div id="hint" aria-live="polite"></div>
+  <main>
+    <section>
+      <div class="bar">
+        <strong>原图</strong>
+        <button id="file" class="btn btn-sm">选择图片</button>
+        <input id="picker" type="file" accept="image/png,image/jpeg,image/webp" hidden>
+        <button id="capture" class="btn btn-sm">区域截图</button>
+      </div>
+      <div id="drop">
+        <div id="empty">
+          <svg width="48" height="48" viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round">
+            <rect x="5" y="7" width="38" height="34" rx="6"/><circle cx="16" cy="18" r="4"/>
+            <path d="M5 35l11-9 6 5 10-12 11 12"/>
+          </svg>
+          <b>拖入图片或按 ⌘V 粘贴</b>
+          PNG、JPEG、WebP · 最大 8 MB
+        </div>
+        <img id="image" alt="待识别图片" hidden>
+      </div>
+    </section>
+    <section>
+      <div class="bar"><label for="result"><strong>识别结果</strong></label><span id="format"></span></div>
+      <textarea id="result" spellcheck="false" placeholder="识别后可在这里校对、编辑内容"></textarea>
+      <div id="preview" aria-label="公式预览" hidden></div>
+    </section>
+  </main>
+  <footer>
+    <div class="profile-line"><select id="apiSwitch" class="api-switch" aria-label="识图接口" title="仅切换本窗口的接口" hidden></select><div id="destination"></div></div>
+    <div class="bar">
+      <span id="status" role="status"></span>
+      <button class="btn" id="copyFormula" hidden>复制公式图片</button>
+      <button class="btn" id="copy" disabled>复制</button>
+      <button class="btn" id="insert" hidden disabled>插入文档</button>
+      <button class="btn btn-primary" id="run" disabled>开始识别</button>
+    </div>
+  </footer>
+</body>
+</html>

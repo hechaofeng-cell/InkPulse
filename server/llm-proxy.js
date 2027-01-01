@@ -240,9 +240,9 @@ async function fetchModels({ config, overrides }) {
  * Security: `/api/chat` strictly uses persisted `config.apiUrl`, `config.apiKey`, and `config.customHeaders`
  * and never accepts per-request endpoint or credential redirection.
  */
-async function streamRewrite({ req, res, config, payload }) {
+async function streamRewrite({ req, res, config, payload, messages }) {
   const text = String(payload.text || '');
-  if (!text.trim()) {
+  if (!messages && !text.trim()) {
     res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
     res.end(JSON.stringify({ error: '待修改文本不能为空' }));
     return;
@@ -292,7 +292,7 @@ async function streamRewrite({ req, res, config, payload }) {
   const timer = setTimeout(() => controller.abort(new Error('请求超时')), timeoutMs);
 
   let clientClosed = false;
-  req.on('close', () => {
+  res.on('close', () => {
     if (!res.writableEnded) {
       clientClosed = true;
       controller.abort(new Error('客户端取消请求'));
@@ -307,7 +307,7 @@ async function streamRewrite({ req, res, config, payload }) {
 
   const body = {
     model: effectiveConfig.model,
-    messages: buildMessages({
+    messages: messages || buildMessages({
       text,
       instruction: payload.instruction,
       systemPrompt: effectiveConfig.systemPrompt,
@@ -326,6 +326,7 @@ async function streamRewrite({ req, res, config, payload }) {
       {
         method: 'POST',
         headers: buildAuthHeaders(effectiveConfig),
+        redirect: messages ? 'error' : 'follow',
         body: JSON.stringify(body),
         signal: controller.signal
       },

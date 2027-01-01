@@ -9,6 +9,7 @@ PROJECT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 PORT="${WPS_AI_PORT:-38890}"
 HOST="127.0.0.1"
 API_BASE="http://${HOST}:${PORT}"
+POPUP_APP="${HOME}/Applications/InkPulse.app"
 TOKEN_FILE="${HOME}/.wps-ai-rewriter/.session-token"
 MODE="translate"
 TEXT=""
@@ -64,6 +65,31 @@ wait_for_pasteboard_change() {
   done
   return 1
 }
+
+open_inkpulse_popup() {
+  # Launch through macOS so the Dock uses the app name and icon. Start in
+  # background until Swift captures the original app's editable selection.
+  if [[ -x "$POPUP_APP/Contents/MacOS/wpsai-popup" ]] &&
+     /usr/bin/open -n -g "$POPUP_APP" --args --session-query "${SESSION_URL#*\?}"; then
+    return
+  fi
+  /usr/bin/open "$SESSION_URL"
+}
+
+# Ignore legacy command-line windows. Keep their unsaved results intact.
+if [[ "$MODE" == "assistant" && -x "${PROJECT_DIR}/server/wpsai-popup" ]] &&
+   POPUP_PID="$(/usr/bin/pgrep -n -u "$UID" -f '/InkPulse[.]app/Contents/MacOS/wpsai-popup( |$)')" &&
+   [[ "$(/bin/ps -p "$POPUP_PID" -o comm=)" == "$POPUP_APP/Contents/MacOS/wpsai-popup" ]]; then
+  "${PROJECT_DIR}/server/wpsai-popup" --toggle "$POPUP_PID"
+  exit 0
+fi
+
+if [[ "$MODE" == "vision" ]]; then
+  SESSION_URL="${API_BASE}/pulse.html?mode=vision&capture=1"
+  /usr/bin/curl -sf --max-time 6 "${API_BASE}/api/health" >/dev/null 2>&1 || true
+  open_inkpulse_popup
+  exit 0
+fi
 
 # 1. Read piped stdin if provided by a text service or CLI caller
 if [[ -z "$TEXT" && ! -t 0 ]]; then
@@ -153,8 +179,9 @@ if [[ ! -x "$NODE_BIN" ]]; then
   NODE_BIN="/usr/local/bin/node"
 fi
 
-PAYLOAD="$("$NODE_BIN" -e '
-  const [text, mode, sourceApp, captureStatus, needsConfirmRaw] = process.argv.slice(1);
+PAYLOAD="$(printf '%s' "$TEXT" | "$NODE_BIN" -e '
+  const text = require("fs").readFileSync(0, "utf8");
+  const [mode, sourceApp, captureStatus, needsConfirmRaw] = process.argv.slice(1);
   process.stdout.write(JSON.stringify({
     text,
     mode,
@@ -162,12 +189,12 @@ PAYLOAD="$("$NODE_BIN" -e '
     captureStatus,
     needsConfirm: needsConfirmRaw === "1"
   }));
-' "$TEXT" "$MODE" "$FRONT_APP" "$CAPTURE_STATUS" "$NEEDS_CONFIRM")"
+' "$MODE" "$FRONT_APP" "$CAPTURE_STATUS" "$NEEDS_CONFIRM")"
 
-RESP="$(/usr/bin/curl -sf --max-time 8 -X POST "${API_BASE}/api/quick-session" \
+RESP="$(printf '%s' "$PAYLOAD" | /usr/bin/curl -sf --max-time 8 -X POST "${API_BASE}/api/quick-session" \
   -H 'Content-Type: application/json' \
   -H "X-InkPulse-Token: ${SESSION_TOKEN}" \
-  -d "$PAYLOAD" || true)"
+  --data-binary @- || true)"
 
 SESSION_URL="$("$NODE_BIN" -e '
   try {
@@ -177,23 +204,9 @@ SESSION_URL="$("$NODE_BIN" -e '
 ' "$RESP")"
 
 if [[ -z "$SESSION_URL" ]]; then
-  SESSION_URL="${API_BASE}/dialog.html?quick=manual&mode=${MODE}&auto=0"
+  SESSION_URL="${API_BASE}/pulse.html?quick=manual&mode=${MODE}&auto=0"
 elif [[ "$NEEDS_CONFIRM" -eq 1 && "$SESSION_URL" != *"auto=0"* ]]; then
   SESSION_URL="${SESSION_URL}&auto=0"
 fi
 
-POPUP_TITLE="InkPulse 翻译浮窗"
-if [[ "$MODE" != "translate" && "$MODE" != "zh2en" && "$MODE" != "en2zh" ]]; then
-  POPUP_TITLE="InkPulse 改写浮窗"
-fi
-
-POPUP_BIN="${PROJECT_DIR}/server/wpsai-popup"
-
-# Close previous popup instance cleanly so repeated shortcut presses replace in place
-/usr/bin/pkill -x wpsai-popup 2>/dev/null || true
-
-if [[ -x "$POPUP_BIN" ]]; then
-  nohup "$POPUP_BIN" "$SESSION_URL" "$POPUP_TITLE" >/dev/null 2>&1 &
-else
-  /usr/bin/open "$SESSION_URL"
-fi
+open_inkpulse_popup

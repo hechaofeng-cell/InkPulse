@@ -1,7 +1,8 @@
 # 功能需求与技术架构规格文档（PRD & Architecture Spec）
 
 > **项目名称**：InkPulse（macOS WPS AI 改写与翻译助手）  
-> **版本**：v1.2.0<br>
+> **版本**：v1.3.0<br>
+> **本版增补** 详情见[更新记录](../CHANGELOG.md)。全局快捷键经 InkPulse.app 启动，独立浮窗可直接粘贴朗读。WPS 文档窗口保留选区和全文操作。支持多套 API 配置、视觉识别和公式预览。<br>
 > **适用平台**：macOS（WPS Office 文字 / 演示 PPT / PDF 及任意系统应用）  
 > **技术栈**：Node.js >= 18（零第三方运行时依赖）· Vanilla JS / HTML / CSS · C (`launchd` Socket Bridge) · Swift (`Cocoa` / `WKWebView`)
 

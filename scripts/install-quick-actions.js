@@ -12,6 +12,24 @@ const TRIGGER_SCRIPT = path.join(PROJECT_DIR, 'scripts', 'quick-trigger.sh');
 
 const WORKFLOWS = [
   {
+    name: 'InkPulse 随身助手',
+    bundleId: 'com.wpsai.rewriter.service.assistant',
+    mode: 'assistant',
+    defaultShortcut: '~ '
+  },
+  {
+    name: 'WPS AI 划词朗读',
+    bundleId: 'com.wpsai.rewriter.service.read',
+    mode: 'read',
+    defaultShortcut: '^~s'
+  },
+  {
+    name: 'WPS AI 截图识别',
+    bundleId: 'com.wpsai.rewriter.service.vision',
+    mode: 'vision',
+    defaultShortcut: '^~o'
+  },
+  {
     name: 'WPS AI 划词翻译',
     bundleId: 'com.wpsai.rewriter.service.translate',
     mode: 'translate',
@@ -202,11 +220,11 @@ function buildDocumentWflow(wf) {
 `;
 }
 
-function install(targetDir = SERVICES_DIR) {
+function install(targetDir = SERVICES_DIR, workflows = WORKFLOWS) {
   fs.mkdirSync(targetDir, { recursive: true });
   const installed = [];
 
-  for (const wf of WORKFLOWS) {
+  for (const wf of workflows) {
     const bundleDir = path.join(targetDir, `${wf.name}.workflow`);
     const contentsDir = path.join(bundleDir, 'Contents');
     const resourcesDir = path.join(contentsDir, 'Resources');
@@ -219,7 +237,7 @@ function install(targetDir = SERVICES_DIR) {
   }
 
   if (targetDir === SERVICES_DIR) {
-    for (const wf of WORKFLOWS) {
+    for (const wf of workflows) {
       if (!wf.defaultShortcut) continue;
       const serviceKey = `${wf.bundleId} - ${wf.name} - runWorkflowAsService`;
       try {

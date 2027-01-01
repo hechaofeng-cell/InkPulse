@@ -1,0 +1,147 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>InkPulse · 随身助手</title>
+  <link rel="stylesheet" href="css/app.css">
+  <link rel="stylesheet" href="css/pulse.css">
+  <script defer src="js/util.js"></script>
+  <script defer src="js/prompts.js"></script>
+  <script defer src="js/diff.js"></script>
+  <script defer src="js/wps-bridge.js"></script>
+  <script defer src="js/documents.js"></script>
+  <script defer src="js/reader.js"></script>
+  <script defer src="js/pulse.js"></script>
+</head>
+<body>
+  <header class="mast">
+    <strong><span class="logo" data-icon="Feather"></span> InkPulse</strong>
+    <div class="row">
+      <button id="openFloating" class="soft" title="在 Mac 上单独打开浮窗" hidden>全局浮窗</button>
+      <button id="history" title="历史记录" data-icon="History"></button>
+      <button id="pin" title="置顶" data-icon="Pin" hidden></button>
+      <button id="settings" title="接口与设置" data-icon="Settings2"></button>
+      <button id="mini" title="收起为悬浮球" data-icon="Minus" hidden></button>
+    </div>
+  </header>
+  <nav id="tabs" aria-label="助手工具">
+    <button data-tab="write">写作</button><button data-tab="translate">翻译</button>
+    <button data-tab="vision">识图</button><button data-tab="read">朗读</button>
+    <button data-tab="qa">问答</button><button data-tab="layout">排版</button><button data-tab="art">生图</button>
+  </nav>
+  <main id="workspace">
+    <section id="inputArea">
+      <div class="row labels">
+        <span data-icon="MousePointer2" id="origin">输入文字</span>
+        <button id="refresh" data-icon="RefreshCw" hidden>读取选区</button>
+        <button id="full" hidden>读取全文</button>
+        <button id="clear">清空</button>
+        <span class="grow"></span><span id="count"></span>
+      </div>
+      <textarea id="source" placeholder="粘贴或输入文字，选择下方操作。也可以直接在底部输入写作要求。"></textarea>
+      <div id="actions" class="row"></div>
+    </section>
+    <section id="outputArea">
+      <div class="row">
+        <b id="outTitle" data-icon="Sparkles">写作结果</b><span class="grow"></span>
+        <button id="diff" hidden>差异</button><button id="bilingual" hidden>复制双语</button>
+        <button id="listen" data-icon="AudioLines" title="朗读结果"></button>
+        <button id="copy" data-icon="Copy" title="复制结果"></button>
+      </div>
+      <textarea id="answer" placeholder="生成结果会显示在这里，可直接编辑。"></textarea>
+      <div id="changes" hidden></div>
+      <div class="row controls">
+        <button id="retry" data-icon="RefreshCw">重新生成</button>
+        <button id="more" hidden>继续生成</button>
+        <button id="stop" hidden>停止</button>
+        <span class="grow"></span>
+        <label id="trackLabel" hidden><input type="checkbox" id="track">修订</label>
+        <button id="insert" hidden>插入下方</button>
+        <button id="replace" class="solid" data-icon="Check">复制结果</button>
+      </div>
+    </section>
+    <section id="layoutArea" hidden>
+      <h2>段落排版</h2>
+      <p class="light">在本机调整字体、行距和缩进，保留正文内容。跳过表格、含域或嵌入图片的段落。</p>
+      <div class="row options"><select id="styleKind"><option value="paper">论文排版</option><option value="official">公文排版</option></select>
+        <select id="scope"><option value="selection">选中段落</option><option value="all">全文</option></select>
+        <button class="soft" id="plan">预览效果</button></div>
+      <div id="spec"></div>
+      <div id="paper"></div>
+      <button id="apply" class="solid" disabled>确认应用排版</button>
+    </section>
+    <section id="artArea" hidden>
+      <h2>生成图片</h2>
+      <textarea id="description" maxlength="8000" placeholder="描述画面、构图和风格…"></textarea>
+      <div class="row options">
+        <select id="size"><option value="1024x1024">方形 1:1</option><option value="1536x1024">横向 3:2</option><option value="1024x1536">纵向 2:3</option></select>
+        <span class="grow"></span><button id="draw" class="solid" data-icon="Image">生成图片</button>
+      </div>
+      <p class="light" id="cost"></p>
+      <img id="artImage" hidden alt="生成图片">
+      <div class="row" id="artTools" hidden><button id="saveArt">保存图片</button><button id="copyArt">复制图片</button><button id="insertArt">插入文档</button></div>
+    </section>
+  </main>
+  <iframe id="visionFrame" title="AI 识图" hidden></iframe>
+  <div role="status" id="notice"></div>
+  <footer id="composer">
+    <input id="prompt" placeholder="输入你的要求…" aria-label="自定义指令">
+    <select id="models" aria-label="本窗口接口"></select>
+    <button class="solid" id="submit" data-icon="ArrowUp" title="发送 (Enter)"></button>
+  </footer>
+  <dialog id="drawer">
+    <header class="mast"><b id="drawerTitle">历史记录</b><button id="dismiss" data-icon="X" title="关闭"></button></header>
+    <section id="records">
+      <label><input type="checkbox" id="remember"> 在本机保留最近 30 条文字记录</label>
+      <p class="light">默认只在当前窗口保留。关闭保存会移除本机历史。图片和密钥不写入记录。</p>
+      <div id="list"></div><button id="erase">清空记录</button>
+    </section>
+    <iframe id="settingsFrame" title="接口与密钥" hidden></iframe>
+  </dialog>
+  <dialog id="reader" aria-labelledby="readerTitle">
+    <header class="topbar">
+      <h1 class="app-title" id="readerTitle">AI 朗读</h1>
+      <select id="readTarget" class="btn btn-sm" aria-label="朗读内容">
+        <option value="source">原文</option>
+        <option value="result">生成结果</option>
+      </select>
+      <button id="readClose" class="btn btn-sm" type="button">关闭 (Esc)</button>
+    </header>
+    <div class="reader-options">
+      <select id="readVoice" class="btn" aria-label="音色">
+        <option value="auto">Siri · 自动识别中英文</option>
+        <option value="siri-zh">Siri · 普通话</option>
+        <option value="siri-us">Siri · 美式英语</option>
+        <option value="siri-uk">Siri · 英式英语</option>
+        <option value="Tingting">系统 · 普通话</option>
+        <option value="Samantha">系统 · 美式英语</option>
+      </select>
+      <select id="readSpeed" class="btn" aria-label="语速">
+        <option value="0.75">0.75 倍速</option>
+        <option value="1" selected>1 倍速</option>
+        <option value="1.25">1.25 倍速</option>
+        <option value="1.5">1.5 倍速</option>
+        <option value="2">2 倍速</option>
+      </select>
+    </div>
+    <div class="reader-options">
+      <button id="readPrev" class="btn btn-sm">上一段</button>
+      <button id="readNext" class="btn btn-sm">下一段</button>
+      <label><input type="checkbox" id="readLoop"> 循环</label>
+      <button id="readEdit" class="btn btn-sm" hidden>编辑文字</button>
+      <button class="btn btn-sm" id="readHide">后台朗读</button>
+    </div>
+    <progress id="readProgress" max="1" value="0"></progress>
+    <div id="readNotice">朗读在这台 Mac 上完成，无需 API 密钥。</div>
+    <textarea id="readInput" aria-label="朗读文本" placeholder="在这里输入文字，或按 ⌘V 粘贴，然后点击「开始朗读」。" hidden></textarea>
+    <div id="readText" tabindex="0"></div>
+    <footer class="footer">
+      <span id="readStatus" role="status"></span>
+      <div class="footer-right">
+        <button id="readStop" class="btn" disabled>停止</button>
+        <button id="readPlay" class="btn btn-primary">开始朗读</button>
+      </div>
+    </footer>
+  </dialog>
+</body></html>

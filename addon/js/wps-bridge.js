@@ -869,7 +869,89 @@
     return insertWriterBelow(snapshot, newText, app);
   }
 
+  function captureVisionTarget(overrideApp) {
+    try {
+      const app = getApp(overrideApp);
+      if (!app) return null;
+      if (detectHostType(app) === 'wpp') {
+        const snapshot = captureWppSelection(app);
+        return snapshot.ok ? snapshot : null;
+      }
+      const doc = app.ActiveDocument;
+      const range = app.Selection.Range;
+      const docFullName = safeStrProp(doc, 'FullName');
+      const docName = safeStrProp(doc, 'Name');
+      if ((!docName && !docFullName) || !Number.isInteger(range.End)) return null;
+      return { hostType: 'wps', docFullName, docName, start: range.Start, end: range.End,
+        story: safeIdProp(range, 'StoryType'), text: safeStrProp(range, 'Text') };
+    } catch (_) {
+      return null;
+    }
+  }
+
+  function insertVisionResult(target, text, overrideApp) {
+    const app = getApp(overrideApp);
+    if (!target || !app || !text.trim()) return { ok: false, message: '请复制后手动粘贴' };
+    if (target.hostType === 'wpp') return insertBelow(target, text, app);
+    const current = captureVisionTarget(app);
+    if (!current || Object.keys(target).some(key => target[key] !== current[key])) {
+      return { ok: false, message: '文档或光标已改变，已停止插入。请复制结果。' };
+    }
+    try {
+      const range = app.Selection.Range;
+      if (range.Start !== target.start || range.End !== target.end) throw new Error();
+      range.InsertAfter(toWpsWriteText(text));
+      return { ok: true };
+    } catch (_) {
+      return { ok: false, message: '当前位置无法插入，请复制后粘贴。' };
+    }
+  }
+
+  function insertVisionParts(target, parts, overrideApp) {
+    const app = getApp(overrideApp);
+    const current = captureVisionTarget(app);
+    if (!target || target.hostType !== 'wps' || !current || Object.keys(target).some(key => target[key] !== current[key])) {
+      return { ok: false, message: '插入位置已变化，请再次点击插入。' };
+    }
+    if (target.story !== null && target.story !== 1) {
+      return { ok: false, message: '请在正文中插入，或复制公式图片后粘贴。' };
+    }
+    let inserted = 0;
+    try {
+      const doc = app.ActiveDocument;
+      const shapes = doc.InlineShapes;
+      if (!shapes || typeof shapes.AddPicture !== 'function') throw new Error();
+      // Work backwards from one collapsed anchor, preserving the selected text.
+      for (const part of parts.slice().reverse()) {
+        const anchor = doc.Range(target.end, target.end);
+        if (anchor.Start !== target.end || anchor.End !== target.end) throw new Error();
+        if (part.file) {
+          const shape = shapes.AddPicture(part.file, false, true, anchor);
+          inserted++;
+          if (shape) {
+            try {
+              shape.Width = part.width;
+              shape.Height = part.height;
+              shape.AlternativeText = part.formula;
+            } catch (_) { /* Some hosts only support the original image size. */ }
+          }
+        } else if (part.text) {
+          anchor.InsertAfter(toWpsWriteText(part.text));
+          inserted++;
+        } else {
+          throw new Error();
+        }
+      }
+      return { ok: true };
+    } catch (_) {
+      return { ok: false, message: inserted ? '只插入了部分内容，请在 WPS 中撤销后重试。' : '无法嵌入公式，请复制公式图片并粘贴。' };
+    }
+  }
+
   const exported = {
+    insertVisionParts,
+    captureVisionTarget,
+    insertVisionResult,
     analyzeWpsRawText,
     toWpsWriteText,
     detectHostType,

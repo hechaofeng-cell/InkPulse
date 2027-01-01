@@ -22,6 +22,9 @@
   const els = {};
 
   function bindElements() {
+    for (const id of ['imageModel', 'profileSelect', 'profileName', 'newProfile', 'removeProfile', 'profileHint', 'visionModel', 'visionApiUrl', 'visionApiKey', 'clearVisionApiKey']) {
+      els[id] = document.getElementById(id);
+    }
     els.btnBackDialog = document.getElementById('btnBackDialog');
     els.settingsAlert = document.getElementById('settingsAlert');
     els.settingsAlertMsg = document.getElementById('settingsAlertMsg');
@@ -63,6 +66,7 @@
   function showAlert(msg, type = 'info') {
     els.settingsAlert.className = `alert alert-${type}`;
     els.settingsAlertMsg.textContent = msg;
+    document.querySelector('.settings-scroll').scrollTop = 0;
   }
 
   function hideAlert() {
@@ -150,8 +154,8 @@
       els.apiKeyInput.placeholder = `已保存：${state.savedMaskedKey}（留空则保持不变）`;
       els.keyStatusHint.textContent = `当前已保存密钥 ${state.savedMaskedKey}（绑定到 ${state.savedOrigin || '当前地址'}），输入新密钥将覆盖原值。`;
     } else if (state.clearApiKeyFlag) {
-      els.apiKeyInput.placeholder = '已标记清除，点击「保存设置」生效';
-      els.keyStatusHint.textContent = '已标记清除原 API Key，点击「保存设置」后生效。';
+      els.apiKeyInput.placeholder = '已标记清除，点击「保存并启用」生效';
+      els.keyStatusHint.textContent = '已标记清除原 API Key，点击「保存并启用」后生效。';
     } else {
       els.apiKeyInput.placeholder = '请输入 sk-...（本地 Ollama 等免鉴权接口可留空）';
       els.keyStatusHint.textContent = '当前尚未保存 API Key。';
@@ -233,6 +237,8 @@
     }
 
     const payload = {
+      profileId: els.profileSelect.value,
+      profileName: els.profileName.value.trim(),
       apiUrl,
       model,
       temperature,
@@ -254,6 +260,10 @@
   }
 
   function navigateBackToDialog() {
+    if (Util.getQueryParam('from') === 'vision') {
+      global.location.href = 'vision.html';
+      return;
+    }
     const demo = state.isDemo ? '&demo=1' : '';
     const quick = state.quickSessionId ? `&quick=${encodeURIComponent(state.quickSessionId)}` : '';
     const mode = encodeURIComponent(state.returnMode || 'polish');
@@ -266,7 +276,7 @@
       const data = await resp.json();
       state.serverHealthy = Boolean(resp.ok && data.ok);
       els.stepServerDesc.textContent = state.serverHealthy
-        ? `本地服务正常（v${data.version || '1.2.0'} · ${data.onDemand ? 'launchd 按需唤醒模式' : '手动前台模式'}）。`
+        ? `本地服务正常（v${data.version || '1.3.0'} · ${data.onDemand ? 'launchd 按需唤醒模式' : '手动前台模式'}）。`
         : '本地服务响应异常，请检查端口或日志。';
     } catch (_) {
       state.serverHealthy = false;
@@ -288,7 +298,44 @@
       throw new Error(msg);
     }
     const cfg = await resp.json();
+    state.saved = cfg;
+    els.profileSelect.replaceChildren();
+    for (const profile of cfg.profiles) {
+      const label = (profile.profileId === cfg.profileId ? '默认 · ' : '') + profile.profileName + ' / ' + profile.model;
+      els.profileSelect.add(new Option(label, profile.profileId));
+    }
+    populateProfile(cfg.profileId);
+  }
 
+  function populateProfile(id) {
+    const saved = state.saved;
+    const profile = saved.profiles.find(p => p.profileId === id);
+    if (!profile && id !== 'new') return;
+    if (!profile && !els.profileSelect.querySelector('[value="new"]')) {
+      els.profileSelect.add(new Option('新增接口（未保存）', 'new'));
+    }
+    els.profileSelect.value = id;
+    const cfg = profile ? { ...saved, ...profile } : {
+      ...saved, apiUrl: '', model: '', hasApiKey: false, maskedApiKey: '', apiOrigin: '',
+      customHeaders: {}, hasSensitiveCustomHeaders: false, visionApiUrl: '', visionModel: '', hasVisionApiKey: false
+    };
+    els.profileName.value = profile?.profileName || '';
+    els.removeProfile.hidden = !profile || id === saved.profileId;
+    els.removeProfile.textContent = '删除';
+    els.profileHint.textContent = profile ? '保存并启用后，新窗口默认使用此接口。切换前请先保存修改。' :
+      '填写新接口后保存，原有接口仍会保留。新接口不会沿用旧密钥。';
+    els.apiKeyInput.value = '';
+    els.apiKeyInput.type = 'password';
+    els.btnToggleKey.textContent = '显示';
+    els.testStatus.textContent = '';
+    state.connectionVerified = false;
+    renderModelChips([]);
+    els.imageModel.value = profile?.imageModel || 'gpt-image-2';
+    els.visionModel.value = cfg.visionModel || '';
+    els.visionApiUrl.value = cfg.visionApiUrl || '';
+    els.visionApiKey.value = '';
+    els.visionApiKey.placeholder = cfg.hasVisionApiKey ? '已保存，留空保留原密钥' : '未配置独立密钥';
+    els.clearVisionApiKey.checked = false;
     els.apiUrlInput.value = cfg.apiUrl || '';
     els.modelInput.value = cfg.model || '';
     els.temperatureInput.value = String(cfg.temperature ?? 0.4);
@@ -316,7 +363,7 @@
     els.btnClearKey.classList.toggle('hidden', !state.hasSavedKey);
 
     previewEndpoint(cfg.apiUrl);
-    updateChecklistUi(true);
+    updateChecklistUi(!state.saved.hasApiKey && id === state.saved.profileId);
   }
 
   async function handleSave() {
@@ -329,10 +376,8 @@
       return;
     }
 
-    if (!payload.apiUrl) {
-      showAlert('请填写 API URL', 'error');
-      els.apiUrlInput.focus();
-      return;
+    if (!payload.profileName || !parseOrigin(payload.apiUrl)) {
+      return showAlert('请填写接口名称和有效的 HTTP 或 HTTPS 地址', 'error');
     }
     if (!payload.model) {
       showAlert('请填写模型名称（Model）', 'error');
@@ -340,6 +385,17 @@
       return;
     }
 
+    payload.imageModel = els.imageModel.value.trim() || 'gpt-image-2';
+    payload.visionModel = els.visionModel.value.trim();
+    payload.visionApiUrl = els.visionApiUrl.value.trim();
+    payload.visionApiKey = els.visionApiKey.value.trim();
+    payload.clearVisionApiKey = els.clearVisionApiKey.checked;
+    if (payload.visionApiUrl && (!payload.visionModel || !/^https?:\/\//i.test(payload.visionApiUrl) || !els.visionApiUrl.validity.valid)) {
+      return showAlert('请填写有效的独立视觉接口地址和模型 ID', 'error');
+    }
+    if (payload.visionApiKey && (!payload.visionApiUrl || payload.clearVisionApiKey)) {
+      return showAlert('填写视觉密钥时请指定独立接口，并取消勾选清除密钥', 'error');
+    }
     els.btnSave.disabled = true;
     try {
       const resp = await Util.apiFetch('/api/config', {
@@ -352,6 +408,11 @@
         throw new Error(data.error || `保存失败 (HTTP ${resp.status})`);
       }
 
+      Util.storageSet('inkpulse.theme', document.getElementById('theme').value);
+      if (Util.getQueryParam('embedded') === '1') {
+        global.parent.postMessage('inkpulse:saved', location.origin);
+        return;
+      }
       if (state.fromDialog) {
         navigateBackToDialog();
         return;
@@ -359,7 +420,7 @@
 
       els.apiKeyInput.value = '';
       await loadCurrentConfig();
-      showAlert('设置已保存！现在可以在 WPS 中直接选中文本体验 InkPulse。', 'success');
+      showAlert('已保存并启用「' + data.profileName + '」，新窗口将默认使用此接口。', 'success');
     } catch (err) {
       showAlert(err.message || '保存配置失败', 'error');
     } finally {
@@ -476,6 +537,29 @@
   }
 
   function bindEvents() {
+    els.profileSelect.onchange = () => { hideAlert(); populateProfile(els.profileSelect.value); };
+    els.newProfile.onclick = () => {
+      if (!state.saved) return;
+      if (els.profileSelect.value !== 'new') populateProfile('new');
+      els.profileName.focus();
+    };
+    els.removeProfile.onclick = async () => {
+      const id = els.profileSelect.value;
+      if (els.removeProfile.textContent !== '确认删除') {
+        els.removeProfile.textContent = '确认删除';
+        els.profileHint.textContent = '再次点击将删除这个接口及其密钥。';
+        return;
+      }
+      try {
+        const response = await Util.apiFetch('/api/config', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ deleteProfileId: id })
+        });
+        if (!response.ok) throw new Error((await response.json()).error);
+        await loadCurrentConfig();
+        showAlert('接口已删除', 'success');
+      } catch (err) { showAlert(err.message, 'error'); }
+    };
     els.apiUrlInput.addEventListener('input', () => previewEndpoint(els.apiUrlInput.value));
     els.apiKeyInput.addEventListener('input', () => updateChecklistUi(false));
     els.modelInput.addEventListener('input', () => updateChecklistUi(false));
@@ -525,11 +609,12 @@
 
   async function init() {
     bindElements();
+    document.getElementById('theme').value = Util.storageGet('inkpulse.theme') || 'system';
     loadOnboardingPrefs();
     renderTemplates();
     bindEvents();
 
-    state.fromDialog = Util.getQueryParam('from') === 'dialog';
+    state.fromDialog = ['dialog', 'vision'].includes(Util.getQueryParam('from'));
     state.returnMode = Util.getQueryParam('mode') || 'polish';
     state.isDemo = Util.getQueryParam('demo') === '1';
     state.quickSessionId = Util.getQueryParam('quick') || '';
@@ -543,6 +628,11 @@
 
     try {
       await loadCurrentConfig();
+      if (Util.getQueryParam('from') === 'vision') {
+        els.btnSave.textContent = '保存并返回识图';
+        els.btnBackDialog.textContent = '返回识图';
+        document.getElementById('vision').scrollIntoView();
+      }
     } catch (err) {
       showAlert(err.message || '无法连接本地代理服务', 'error');
     }

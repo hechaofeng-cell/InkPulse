@@ -111,6 +111,10 @@
   }
 
   function updateModelBadge() {
+    if (!document.getElementById('apiSwitch').hidden) {
+      els.modelBadge.classList.add('hidden');
+      return;
+    }
     const model = getActiveModelName();
     if (!model) {
       els.modelBadge.classList.add('hidden');
@@ -157,6 +161,7 @@
   }
 
   function updateActionButtons() {
+    document.getElementById('apiSwitch').disabled = state.isStreaming;
     const hasSource = Boolean(state.snapshot && state.snapshot.text && state.snapshot.text.trim());
     const hasResult = Boolean(state.revisedText && state.revisedText.trim());
     const blockedByIncomplete = state.isIncomplete && !state.incompleteAccepted;
@@ -440,6 +445,12 @@
     }
     const cfg = await resp.json();
     state.config = cfg;
+    Util.bindApiSwitch(cfg, profile => {
+      state.config = { ...cfg, ...profile };
+      state.lastModel = '';
+      updateModelBadge();
+      setStatus('下次生成使用 ' + profile.profileName + ' · ' + profile.model);
+    });
     state.presets = Array.isArray(cfg.presets) && cfg.presets.length ? cfg.presets : Prompts.FALLBACK_PRESETS;
     els.chkTrackRevisions.checked = Boolean(cfg.useTrackRevisions);
     renderPresets();
@@ -648,6 +659,9 @@
 
     try {
       const reqBody = {
+        profileId: state.config.profileId,
+        expectedUrl: state.config.apiUrl,
+        expectedModel: state.config.model,
         text: state.snapshot.text,
         instruction,
         contextBefore: state.snapshot.contextBefore || '',
@@ -675,72 +689,40 @@
         throw new Error(msg);
       }
 
-      const reader = resp.body.getReader();
-      const decoder = new TextDecoder('utf-8');
-      let buffer = '';
-      let currentEvent = 'message';
       let sawDoneEvent = false;
       let sawIncompleteEvent = false;
       let incompleteNotice = '';
 
-      while (true) {
-        const { value, done } = await reader.read();
-        if (done) break;
-        buffer += decoder.decode(value, { stream: true });
-
-        const lines = buffer.split(/\r?\n/);
-        buffer = lines.pop() || '';
-
-        for (const rawLine of lines) {
-          const line = rawLine.trimEnd();
-          if (!line) {
-            currentEvent = 'message';
-            continue;
+      for await (const { currentEvent, data } of Util.readEvents(resp)) {
+        if (currentEvent === 'meta' && data.model) {
+          state.lastModel = data.model;
+          updateModelBadge();
+        } else if (currentEvent === 'thinking') {
+          setStatus(`模型 ${state.lastModel || state.config.model} 正在深度思考中…`, true);
+        } else if (currentEvent === 'delta' && data.content) {
+          state.revisedText += data.content;
+          scheduleRenderComparison();
+        } else if (currentEvent === 'done') {
+          sawDoneEvent = true;
+          if (data.content && !state.revisedText) {
+            state.revisedText = data.content;
           }
-          if (line.startsWith('event:')) {
-            currentEvent = line.slice(6).trim();
-            continue;
+          state.lastElapsedMs = data.elapsedMs || 0;
+          state.lastModel = data.model || state.config.model;
+          updateModelBadge();
+        } else if (currentEvent === 'incomplete') {
+          sawIncompleteEvent = true;
+          if (data.content && !state.revisedText) {
+            state.revisedText = data.content;
           }
-          if (!line.startsWith('data:')) continue;
-
-          const dataText = line.slice(5).trim();
-          let data;
-          try {
-            data = JSON.parse(dataText);
-          } catch (_) {
-            continue;
-          }
-
-          if (currentEvent === 'meta' && data.model) {
-            state.lastModel = data.model;
-            updateModelBadge();
-          } else if (currentEvent === 'thinking') {
-            setStatus(`模型 ${state.lastModel || state.config.model} 正在深度思考中…`, true);
-          } else if (currentEvent === 'delta' && data.content) {
-            state.revisedText += data.content;
-            scheduleRenderComparison();
-          } else if (currentEvent === 'done') {
-            sawDoneEvent = true;
-            if (data.content && !state.revisedText) {
-              state.revisedText = data.content;
-            }
-            state.lastElapsedMs = data.elapsedMs || 0;
-            state.lastModel = data.model || state.config.model;
-            updateModelBadge();
-          } else if (currentEvent === 'incomplete') {
-            sawIncompleteEvent = true;
-            if (data.content && !state.revisedText) {
-              state.revisedText = data.content;
-            }
-            state.lastElapsedMs = data.elapsedMs || 0;
-            state.lastModel = data.model || state.config.model;
-            state.incompleteReason = data.reason || 'incomplete';
-            incompleteNotice =
-              data.message || '结果不完整，建议点击「继续生成」补全或「重新生成」。';
-            updateModelBadge();
-          } else if (currentEvent === 'error') {
-            throw new Error(data.message || '模型返回错误');
-          }
+          state.lastElapsedMs = data.elapsedMs || 0;
+          state.lastModel = data.model || state.config.model;
+          state.incompleteReason = data.reason || 'incomplete';
+          incompleteNotice =
+            data.message || '结果不完整，建议点击「继续生成」补全或「重新生成」。';
+          updateModelBadge();
+        } else if (currentEvent === 'error') {
+          throw new Error(data.message || '模型返回错误');
         }
       }
 

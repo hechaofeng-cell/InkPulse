@@ -355,6 +355,43 @@ async function run() {
     assert.strictEqual(Bridge.toWpsWriteText('改写一\n改写二'), '改写一\r改写二');
   });
 
+  await test('Vision separates mixed math, embeds pictures and rejects stale write targets', () => {
+    const { splitResult } = require('../addon/js/formula');
+    const eq = String.raw`\begin{aligned}a&=b\\c&=d\end{aligned}`;
+    const parts = splitResult('前' + eq + '后', 'auto');
+    assert.deepStrictEqual(parts, [{text:'前'}, {formula:eq}, {text:'后'}]);
+    assert.deepStrictEqual(splitResult('公式 $x$。', 'translate'), [{text:'公式 '},{formula:'x'},{text:'。'}]);
+    assert.deepStrictEqual(splitResult('a $x$', 'text'), [{text:'a $x$'}]);
+    const app = createMockWpsApp('原文', 0, 1);
+    const snapshot = Bridge.captureVisionTarget(app);
+    Object.assign(parts[1], {file:'sample.png',width:100,height:30});
+    const shape = {};
+    app.ActiveDocument.InlineShapes = { AddPicture(file, link, save, range) {
+      assert.deepStrictEqual([file, link, save, range.Start, range.End], ['sample.png', false, true, 1, 1]);
+      range.InsertAfter('图');
+      return shape;
+    }};
+    assert.ok(Bridge.insertVisionParts(snapshot, parts, app).ok);
+    assert.strictEqual(shape.AlternativeText, eq);
+    assert.strictEqual(app.ActiveDocument._getContent(), '原前图后文');
+    app.Selection._setSelection(0,0);
+    assert.ok(!Bridge.insertVisionParts(snapshot, parts, app).ok);
+  });
+
+  await test('Vision insertion preserves selection and refuses changed cursors or documents', () => {
+    const app = createMockWpsApp('原文内容', 0, 2);
+    const target = Bridge.captureVisionTarget(app);
+    assert.ok(Bridge.insertVisionResult(target, 'A\nB', app).ok);
+    assert.strictEqual(app.ActiveDocument._getContent(), '原文A\rB内容');
+    app.Selection._setSelection(1, 1);
+    assert.ok(!Bridge.insertVisionResult(target, '错误', app).ok);
+    const cursor = Bridge.captureVisionTarget(app);
+    assert.ok(Bridge.insertVisionResult(cursor, '公式', app).ok);
+    app.ActiveDocument.FullName = '/tmp/another.docx';
+    assert.ok(!Bridge.insertVisionResult(cursor, '错误', app).ok);
+    assert.strictEqual(app.ActiveDocument._getContent(), '原公式文A\rB内容');
+  });
+
   await test('captureSelection trims trailing \\r and applyReplacement preserves following paragraph', () => {
     const docText = '前文介绍。\r这段话写得不太通顺。\r后文总结。\r';
     const start = docText.indexOf('这段话');
@@ -606,10 +643,13 @@ async function run() {
     }
 
     // Validate bash syntax of shell scripts and clipboard changeCount guard
-    for (const sh of ['install-mac.sh', 'uninstall-mac.sh', 'quick-trigger.sh']) {
+    for (const sh of ['install-mac.sh', 'uninstall-mac.sh', 'install-popup-app.sh', 'quick-trigger.sh']) {
       execFileSync('bash', ['-n', path.join(ROOT, 'scripts', sh)]);
     }
     const quickTriggerSrc = fs.readFileSync(path.join(ROOT, 'scripts', 'quick-trigger.sh'), 'utf8');
+    assert.ok(quickTriggerSrc.includes('Applications/InkPulse.app'));
+    assert.ok(quickTriggerSrc.includes('open -n -g "$POPUP_APP" --args --session-query'));
+    assert.ok(!quickTriggerSrc.includes('nohup "$POPUP_BIN"'));
     assert.ok(quickTriggerSrc.includes('changeCount'), 'quick-trigger.sh 应校验剪贴板 changeCount');
     assert.ok(quickTriggerSrc.includes('NSUTF8StringEncoding'), 'quick-trigger.sh 应强制以 UTF-8 读取剪贴板防止 Automator 乱码');
     assert.ok(quickTriggerSrc.includes('X-InkPulse-Token'), 'quick-trigger.sh 应携带会话认证头');
@@ -618,7 +658,8 @@ async function run() {
     const tmpSvc = fs.mkdtempSync(path.join(os.tmpdir(), 'wps-ai-svc-'));
     try {
       const installed = QuickActions.install(tmpSvc);
-      assert.strictEqual(installed.length, 2);
+      assert.strictEqual(installed.length, 5);
+      assert.ok(installed.some(file => file.includes('截图识别')));
       for (const wfDir of installed) {
         const info = fs.readFileSync(path.join(wfDir, 'Contents', 'Info.plist'), 'utf8');
         const doc = fs.readFileSync(path.join(wfDir, 'Contents', 'document.wflow'), 'utf8');
@@ -631,6 +672,166 @@ async function run() {
   });
 
   console.log('\n[5/5] 本地服务鉴权、防密钥转发、SSE 不完整检测与自动退出端到端测试');
+
+  await test('Mac ribbon uses built-in icon names and a dedicated floating app action', () => {
+    let opened = 0;
+    const window = { WpsAiUtil: { showPopup: async () => { opened++; } } };
+    require('vm').runInNewContext(fs.readFileSync(path.join(ROOT, 'addon/js/ribbon.js'), 'utf8'), { window });
+    const xml = fs.readFileSync(path.join(ROOT, 'addon/ribbon.xml'), 'utf8');
+    const icons = new Set();
+    for (const m of xml.matchAll(/<(?:button|menu) id="([^"]+)"[^>]+getImage="GetImage"/g)) {
+      const icon = window.GetImage({ Id: m[1] });
+      assert.match(icon, /^[A-Za-z][A-Za-z0-9]+$/);
+      if (m.index < xml.indexOf('</ribbon>')) {
+        assert(!icons.has(icon), m[1]);
+        icons.add(icon);
+      }
+    }
+    assert(icons.size >= 11);
+    assert(xml.includes('id="btnFloating" label="全局浮窗"'));
+    window.OnAction({ Id: 'btnFloating' });
+    assert.strictEqual(opened, 1);
+  });
+
+  await test('InkPulse opens the non-modal assistant for toolbar and context-menu tools', () => {
+    const calls = [];
+    const window = { WpsAiUtil: {
+      getBaseUrl: () => 'http://localhost/',
+      getHostType: () => 'wps',
+      getWpsApp: () => ({ ShowDialog: (...args) => calls.push(args) })
+    } };
+    require('vm').runInNewContext(fs.readFileSync(path.join(ROOT, 'addon/js/ribbon.js'), 'utf8'), { window });
+    for (const [Id, mode] of Object.entries({ btnAssistant:'assistant', btnFullRead:'fullread', btnSummary:'summary',
+      btnDraft:'draft', btnArt:'art', btnLayout:'layout', btnFullTranslate:'fulltranslate', ctxTextPolishQuick:'polish',
+      ctxTextRead:'read', ctxTextTranslateQuick:'translate' })) {
+      window.OnAction({ Id });
+      const args = calls.pop();
+      assert.strictEqual(new URL(args[0]).searchParams.get('mode'), mode);
+      assert.strictEqual(args[4], false);
+      assert.strictEqual(args[9], false);
+    }
+  });
+
+  await test('Document layout previews paragraphs, skips tables and detects changed text before applying', () => {
+    const docs = require('../addon/js/documents');
+    const ranges = ['标题','1. 研究方法','正文段落','表格\u0007'].map((Text, i) => ({
+      Text, Start: i * 10, End: i * 10 + Text.length, Font: {}, ParagraphFormat: {}
+    }));
+    const doc = { FullName: '/tmp/paper.docx', Name: 'paper.docx', Content: { Text: '标题\r正文', Start: 0, End: 40,
+      Paragraphs: { Count: ranges.length, Item: i => ({ Range: ranges[i-1] }) } }, Range: start => ranges[start/10] };
+    const app = { ActiveDocument: doc };
+    const preview = docs.plan(app, 'paper', true);
+    assert.strictEqual(docs.fullText(app, 'wps'), '标题\n正文');
+    assert.deepStrictEqual(preview.items.map(i => i.role), ['title','heading','body']);
+    assert.deepStrictEqual(ranges[0].Font, {});
+    ranges[2].Text = '调整后的段落';
+    assert.throws(() => docs.apply(app, preview), /重新预览/);
+    assert.deepStrictEqual(ranges[0].Font, {});
+    docs.apply(app, docs.plan(app, 'official', true));
+    assert.strictEqual(ranges[2].ParagraphFormat.FirstLineIndent, 32);
+    assert.strictEqual(ranges[2].ParagraphFormat.LineSpacing, 28);
+    assert.deepStrictEqual(ranges[3].Font, {});
+    const shapes = { Count: 1, Item: () => ({HasTextFrame: true, TextFrame: {HasText:true, TextRange:{Text:'内容'}}}) };
+    const ppt = {ActivePresentation:{Slides:{Count:2, Item:()=>({Shapes:shapes})}}};
+    assert.strictEqual(docs.fullText(ppt,'wpp'), '【第 1 页】\n内容\n\n【第 2 页】\n内容');
+  });
+
+  await test('Question and image endpoints use stored settings and reject changed or unauthenticated targets', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'inkpulse-b-'));
+    const configPath = path.join(dir,'cfg.json');
+    const server = createServer({ configPath, writeTokenFile:false });
+    const image = fs.readFileSync(path.join(ROOT,'addon/images/read.png'),'base64');
+    const hits = [];
+    const model = http.createServer(async (req,res) => {
+      const chunks = [];
+      for await (const part of req) chunks.push(part);
+      hits.push({ url:req.url, auth:req.headers.authorization, body:JSON.parse(Buffer.concat(chunks)) });
+      res.writeHead(200, {'Content-Type':'application/json'});
+      res.end(JSON.stringify(req.url.includes('images') ? {data:[{b64_json:image}]} :
+        {choices:[{message:{content:'answer'},finish_reason:'stop'}]}));
+    });
+    const start = s => new Promise(resolve => s.listen(0,'127.0.0.1',()=>resolve('http://127.0.0.1:'+s.address().port)));
+    try {
+      const base = await start(server);
+      const apiUrl = await start(model) + '/v1';
+      saveConfig({apiUrl, apiKey:'demo-image', imageModel:'local-image'}, configPath);
+      const post = (route, body) => fetch(base + route, { method:'POST', headers:{[TOKEN_HEADER]:server.authToken,
+        'Content-Type':'application/json'}, body:JSON.stringify(body) });
+      assert.strictEqual((await fetch(base+'/api/images',{method:'POST'})).status,401);
+      const prompt = {expectedUrl:apiUrl, model:'local-image', prompt:'测试'};
+      assert.strictEqual((await post('/api/images',{...prompt, expectedUrl:'https://example.org'})).status,400);
+      assert.strictEqual(hits.length,0);
+      assert.strictEqual((await (await post('/api/images',prompt)).json()).image,'data:image/png;base64,'+image);
+      assert.strictEqual(hits[0].url,'/v1/images/generations');
+      assert.strictEqual(hits[0].auth,'Bearer demo-image');
+      const response = await post('/api/chat',{task:'question',instruction:'总结',text:'文档正文'});
+      assert.ok((await response.text()).includes('event: done'));
+      assert.ok(hits[1].body.messages[1].content.includes('文档正文'));
+      assert.strictEqual((await fetch(base+'/vision.html')).headers.get('x-frame-options'),'DENY');
+      assert.strictEqual((await fetch(base+'/vision.html?embedded=1')).headers.get('x-frame-options'),'SAMEORIGIN');
+    } finally {
+      server.close();
+      model.close();
+      fs.rmSync(dir,{recursive:true,force:true});
+    }
+  });
+
+  await test('Named APIs preserve legacy credentials, isolate same-origin accounts and route per window', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ink-profile-'));
+    const configPath = path.join(dir, 'config.json');
+    const hits = [];
+    const upstream = http.createServer(async (req, res) => {
+      const chunks = [];
+      for await (const chunk of req) chunks.push(chunk);
+      const body = JSON.parse(Buffer.concat(chunks));
+      hits.push([req.headers.authorization, req.headers['x-project-token'], body.model]);
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ choices: [{ message: { content: 'OK' }, finish_reason: 'stop' }] }));
+    });
+    const app = createServer({ configPath, writeTokenFile: false });
+    const start = server => new Promise(resolve => server.listen(0, '127.0.0.1',
+      () => resolve('http://127.0.0.1:' + server.address().port)));
+    try {
+      const apiUrl = await start(upstream);
+      const base = await start(app);
+      const post = (body, route = '/api/config') => fetch(base + route, {
+        method: 'POST', headers: { [TOKEN_HEADER]: app.authToken, 'Content-Type': 'application/json' },
+        body: JSON.stringify(body)
+      });
+      fs.writeFileSync(configPath, JSON.stringify({ apiUrl, apiKey: 'first-secret', model: 'one',
+        visionApiKey: 'vision-first', visionApiUrl: apiUrl, visionModel: 'eyes',
+        customHeaders: { 'X-Project-Token': 'header-first' } }));
+      const newAccount = { apiUrl, model: 'two', profileId: 'new', profileName: '备用' };
+      await (await post(newAccount, '/api/test')).text();
+      assert.deepStrictEqual(hits.pop(), [undefined, undefined, 'two']);
+      const second = await (await post({ ...newAccount, apiKey: 'second-secret' })).json();
+      assert.strictEqual(second.profiles.length, 2);
+      assert.strictEqual(second.hasVisionApiKey, false);
+      assert.strictEqual(second.visionApiUrl, '');
+      assert.ok(!/first-secret|second-secret|vision-first|header-first|otherProfiles/.test(JSON.stringify(second)));
+      assert.strictEqual((await post(newAccount)).status, 400);
+      const first = await (await post({ profileId: 'default' })).json();
+      assert.strictEqual(first.model, 'one');
+      assert.strictEqual(first.hasVisionApiKey, true);
+      const call = async id => (await post({ profileId: id, text: 'test' }, '/api/chat')).text();
+      await call(second.profileId);
+      assert.deepStrictEqual(hits.pop(), ['Bearer second-secret', undefined, 'two']);
+      await call(undefined);
+      assert.deepStrictEqual(hits.pop(), ['Bearer first-secret', 'header-first', 'one']);
+      const image = 'data:image/png;base64,' + fs.readFileSync(path.join(ROOT, 'addon/images/read.png')).toString('base64');
+      await (await post({ profileId: 'default', apiUrl, model: 'eyes', mode: 'text', image }, '/api/vision')).text();
+      assert.deepStrictEqual(hits.pop(), ['Bearer vision-first', undefined, 'eyes']);
+      assert.strictEqual((await post({ deleteProfileId: 'default' })).status, 400);
+      await post({ deleteProfileId: second.profileId });
+      assert.strictEqual(loadConfig(configPath).otherProfiles.length, 0);
+      await call(second.profileId);
+      assert.strictEqual(hits.length, 0);
+    } finally {
+      app.close();
+      upstream.close();
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
 
   await test('End-to-end auth, origin-bound key protection, SSE incomplete detection, continueFrom, and quick-session', async () => {
     let lastAuthHeader = '';
@@ -762,6 +963,7 @@ async function run() {
       // 3. Unauthenticated & cross-origin requests are blocked
       const unauthCfg = await fetch(`${base}/api/config`);
       assert.strictEqual(unauthCfg.status, 401);
+      assert.strictEqual((await fetch(base + '/api/popup', { method: 'POST' })).status, 401);
 
       const crossOriginResp = await fetch(`${base}/api/config`, {
         headers: {
@@ -800,6 +1002,43 @@ async function run() {
       assert.strictEqual(savedCfg.apiKey, '');
       assert.strictEqual(savedCfg.customHeaders['X-Org-Token'], 'team••••lpha');
       assert.strictEqual(savedCfg.customHeaders['X-App'], 'InkPulse');
+
+      const post = (url, body) => fetch(base + url, {
+        method: 'POST', headers: authHeaders, body: JSON.stringify(body)
+      });
+      const image = 'data:image/png;base64,' + fs.readFileSync(path.join(ROOT, 'addon/images/read.png')).toString('base64');
+      const shared = { apiUrl: savedCfg.apiUrl, model: savedCfg.model, image, mode: 'formula' };
+      assert.strictEqual((await fetch(base + '/api/vision/capture', { method: 'POST' })).status, 401);
+      for (const patch of [{ mode: 'bad' }, { image: 'https://example.com/img.png' },
+        { image: 'data:image/jpeg;base64,AAAA' }, { apiUrl: 'http://example.com' }]) {
+        assert.strictEqual((await post('/api/vision', { ...shared, ...patch })).status, 400);
+      }
+      const sharedResult = await (await post('/api/vision', shared)).text();
+      assert.ok(sharedResult.includes('event: done'));
+      assert.strictEqual(lastAuthHeader, 'Bearer sk-custom-demo-key-9999');
+      assert.strictEqual(lastCustomHeader, 'team-alpha');
+      assert.ok(lastChatMessages[1].content[0].text.includes('LaTeX'));
+      assert.strictEqual(lastChatMessages[1].content[1].image_url.url, image);
+
+      const visionUrl = shared.apiUrl + '/chat/completions';
+      const cfg = await (await post('/api/config', {
+        visionApiKey: 'vision-only', visionModel: 'vision-demo', visionApiUrl: visionUrl
+      })).json();
+      assert.ok(cfg.hasVisionApiKey && !JSON.stringify(cfg).includes('vision-only'));
+      mode = 'sse_length';
+      const truncated = await (await post('/api/vision', {
+        ...shared, apiUrl: visionUrl, model: 'vision-demo', mode: 'table'
+      })).text();
+      assert.ok(truncated.includes('event: incomplete'));
+      assert.strictEqual(lastAuthHeader, 'Bearer vision-only');
+      assert.strictEqual(lastCustomHeader, '');
+      assert.ok(lastChatMessages[1].content[0].text.includes('TSV'));
+      mode = 'sse';
+      const changed = await (await post('/api/config', {
+        visionApiUrl: 'http://127.0.0.1:' + attackerPort + '/v1'
+      })).json();
+      assert.strictEqual(changed.hasVisionApiKey, false);
+      await post('/api/config', { visionApiUrl: '', visionModel: '' });
 
       const speech = (body, headers = authHeaders) => fetch(`${base}/api/speech`, {
         method: 'POST', headers, body: JSON.stringify(body)

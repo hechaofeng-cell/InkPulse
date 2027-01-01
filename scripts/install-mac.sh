@@ -120,6 +120,10 @@ if [[ ! -x "$POPUP_BIN" || "$POPUP_SRC" -nt "$POPUP_BIN" ]]; then
   fi
 fi
 
+if [[ -x "$POPUP_BIN" ]]; then
+  /bin/bash "${PROJECT_DIR}/scripts/install-popup-app.sh"
+fi
+
 "$NODE_BIN" "${PROJECT_DIR}/scripts/install-quick-actions.js" install
 
 # 3. 配置 macOS launchd Socket 按需激活（RunAtLoad=false，KeepAlive=false —— 不开机自启！）
@@ -231,9 +235,12 @@ if [[ "$WPS_TCC_BLOCKED" -eq 1 && "$WPS_REGISTER_OK" -eq 0 ]]; then
 fi
 
 echo "注册完成！接下来请按这 3 步使用："
-echo "1. 【完全退出】WPS（⌘+Q 或 Dock 右键退出）后重新打开，文字和 PPT 中均会出现「AI 改写」与翻译菜单。"
+echo "1. 【完全退出】WPS（⌘+Q 或 Dock 右键退出）后重新打开，文字和 PPT 中均会出现「InkPulse」工具栏。"
 echo "2. 给 WPS PDF 划词浮窗绑定顺手的全局快捷键："
 echo "   打开 系统设置 → 键盘 → 键盘快捷键 → 服务 → 通用："
+echo "   • 为「InkPulse 随身助手」绑定快捷键（如 ⌥空格）"
+echo "   • 为「WPS AI 划词朗读」绑定快捷键（如 ⌃⌥S）"
+echo "   • 为「WPS AI 截图识别」绑定快捷键（如 ⌃⌥O）"
 echo "   • 为「WPS AI 划词翻译」绑定快捷键（如 ⌃⌥T）"
 echo "   • 为「WPS AI 划词润色」绑定快捷键（如 ⌃⌥R）"
 echo "3. 如需查看/更换模型，随时访问：http://${HOST}:${PORT}/settings.html"

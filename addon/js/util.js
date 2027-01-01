@@ -3,6 +3,7 @@
 
   function getWpsApp() {
     try {
+      if (global.parent !== global && getQueryParam('embedded') === '1') return global.parent.WpsAiUtil.getWpsApp();
       if (global.Application) return global.Application;
       if (global.wps && typeof global.wps.WppApplication === 'function') {
         const wpp = global.wps.WppApplication();
@@ -137,6 +138,10 @@
   }
 
   function closeDialog() {
+    if (global.parent !== global && getQueryParam('embedded') === '1') {
+      global.parent.postMessage('inkpulse:back', location.origin);
+      return;
+    }
     try {
       if (global.webkit && global.webkit.messageHandlers && global.webkit.messageHandlers.wpsAiPopup) {
         global.webkit.messageHandlers.wpsAiPopup.postMessage({ action: 'close' });
@@ -176,7 +181,66 @@
     }
   }
 
+  async function* readEvents(resp) {
+    const reader = resp.body.getReader();
+    const decoder = new TextDecoder('utf-8');
+    let buffer = '';
+    let currentEvent = 'message';
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+
+      const lines = buffer.split(/\r?\n/);
+      buffer = lines.pop() || '';
+
+      for (const rawLine of lines) {
+        const line = rawLine.trimEnd();
+        if (!line) {
+          currentEvent = 'message';
+          continue;
+        }
+        if (line.startsWith('event:')) {
+          currentEvent = line.slice(6).trim();
+          continue;
+        }
+        if (!line.startsWith('data:')) continue;
+
+        const dataText = line.slice(5).trim();
+        let data;
+        try {
+          data = JSON.parse(dataText);
+        } catch (_) {
+          continue;
+        }
+
+        yield { currentEvent, data };
+      }
+    }
+  }
+
+  function bindApiSwitch(config, onChange, vision = false) {
+    const select = document.getElementById('apiSwitch');
+    if (!select || !config.profiles || config.profiles.length < 2) return;
+    select.hidden = false;
+    select.replaceChildren();
+    for (const profile of config.profiles) {
+      const model = (vision && profile.visionModel) || profile.model;
+      select.add(new Option(profile.profileName + ' · ' + model, profile.profileId));
+    }
+    select.value = config.profileId;
+    select.onchange = () => onChange(config.profiles.find(p => p.profileId === select.value));
+  }
+
+  async function showPopup() {
+    const resp = await apiFetch('/api/popup', { method: 'POST' });
+    if (!resp.ok) throw new Error('无法启动浮窗，请从访达的个人应用程序文件夹打开 InkPulse。');
+  }
+
   global.WpsAiUtil = {
+    showPopup,
+    bindApiSwitch,
+    readEvents,
     getWpsApp,
     getHostType,
     isWpsEnv,

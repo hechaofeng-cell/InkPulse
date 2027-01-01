@@ -72,6 +72,13 @@ const DEFAULT_PRESETS = [
 ];
 
 const DEFAULT_CONFIG = {
+  imageModel: 'gpt-image-2',
+  profileId: 'default',
+  profileName: '默认接口',
+  otherProfiles: [],
+  visionApiUrl: '',
+  visionApiKey: '',
+  visionModel: '',
   apiUrl: 'https://api.deepseek.com/v1',
   apiKey: '',
   model: 'deepseek-chat',
@@ -243,15 +250,39 @@ function sanitizeCustomHeaders(rawHeaders) {
   );
 }
 
+function profileFields(raw) {
+  const field = key => typeof raw[key] === 'string' ? raw[key].trim() : DEFAULT_CONFIG[key];
+  return {
+    imageModel: field('imageModel') || DEFAULT_CONFIG.imageModel,
+    profileId: field('profileId') || 'default',
+    profileName: field('profileName').slice(0, 48) || '默认接口',
+    apiUrl: field('apiUrl'), apiKey: field('apiKey'), model: field('model'),
+    visionApiUrl: field('visionApiUrl'), visionApiKey: field('visionApiKey'), visionModel: field('visionModel'),
+    customHeaders: sanitizeCustomHeaders(raw.customHeaders)
+  };
+}
+
+// The active profile stays at the top level for older installations.
+function selectProfile(config, id) {
+  if (id === undefined || id === config.profileId) return config;
+  const saved = [profileFields(config), ...config.otherProfiles];
+  const selected = id === 'new'
+    ? profileFields({ profileId: 'new', profileName: '新接口', apiUrl: '', model: '' })
+    : saved.find(item => item.profileId === id);
+  if (!selected) throw new Error('接口已删除，请重新打开窗口');
+  return { ...config, ...selected, otherProfiles: saved.filter(item => item.profileId !== id) };
+}
+
 function sanitizeConfig(raw) {
   const base = cloneDefaultConfig();
   if (!raw || typeof raw !== 'object') return base;
 
   const merged = {
     ...base,
-    apiUrl: typeof raw.apiUrl === 'string' ? raw.apiUrl.trim() : base.apiUrl,
-    apiKey: typeof raw.apiKey === 'string' ? raw.apiKey.trim() : base.apiKey,
-    model: typeof raw.model === 'string' ? raw.model.trim() : base.model,
+    ...profileFields(raw),
+    otherProfiles: Array.isArray(raw.otherProfiles)
+      ? raw.otherProfiles.filter(p => p && p.profileId && p.profileId !== raw.profileId).map(profileFields)
+      : [],
     temperature:
       typeof raw.temperature === 'number' && Number.isFinite(raw.temperature)
         ? Math.min(2, Math.max(0, raw.temperature))
@@ -270,7 +301,6 @@ function sanitizeConfig(raw) {
         : base.systemPrompt,
     useTrackRevisions: Boolean(raw.useTrackRevisions),
     autoRunOnOpen: raw.autoRunOnOpen === undefined ? base.autoRunOnOpen : Boolean(raw.autoRunOnOpen),
-    customHeaders: sanitizeCustomHeaders(raw.customHeaders),
     presets: sanitizePresets(raw.presets)
   };
 
@@ -366,7 +396,14 @@ function resolveCustomHeadersForOrigin({ savedHeaders, savedApiUrl, incomingHead
   return resolved;
 }
 
-function toPublicConfig(config) {
+function toPublicConfig({ otherProfiles = [], ...config }) {
+  return {
+    ...publicFields(config),
+    profiles: [profileFields(config), ...otherProfiles].map(publicFields)
+  };
+}
+
+function publicFields(config) {
   let resolvedEndpoint = '';
   try {
     resolvedEndpoint = normalizeChatEndpoint(config.apiUrl);
@@ -374,11 +411,12 @@ function toPublicConfig(config) {
     resolvedEndpoint = '';
   }
 
-  const { apiKey, customHeaders, ...safeRest } = config;
+  const { apiKey, visionApiKey, customHeaders, ...safeRest } = config;
   const { redacted, sensitiveHeaderNames } = redactCustomHeaders(customHeaders);
 
   return {
     ...safeRest,
+    hasVisionApiKey: Boolean(visionApiKey),
     apiKey: '',
     hasApiKey: Boolean(apiKey),
     maskedApiKey: maskApiKey(apiKey),
@@ -392,6 +430,7 @@ function toPublicConfig(config) {
 
 module.exports = {
   DEFAULT_CONFIG,
+  selectProfile,
   DEFAULT_PRESETS,
   isSensitiveHeaderName,
   getUrlOrigin,

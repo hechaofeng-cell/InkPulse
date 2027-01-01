@@ -1,25 +1,30 @@
 (function (global) {
   'use strict';
 
-  const STORAGE_KEY_TASK = 'wpsAiRewriter.pendingTask';
+  const tools = {
+    btnAssistant: 'assistant', btnDraft: 'draft', btnExtend: 'extend', btnImitate: 'imitate',
+    btnRewrite: 'rewrite', btnOfficial: 'official', btnCasual: 'casual',
+    btnFullRead: 'fullread', btnFullTranslate: 'fulltranslate', btnSummary: 'summary', btnAsk: 'ask',
+    btnLayout: 'layout', btnArt: 'art'
+  };
 
-  const ICON_MAP = {
-    read: 'images/read.png',
-    polish: 'images/polish.png',
-    fix: 'images/fix.png',
-    concise: 'images/concise.png',
-    formal: 'images/formal.png',
-    academic: 'images/academic.png',
-    expand: 'images/expand.png',
-    translate: 'images/translate.png',
-    zh2en: 'images/zh2en.png',
-    en2zh: 'images/en2zh.png',
-    custom: 'images/custom.png',
-    settings: 'images/settings.png'
+  // Mac WPS resolves GetImage to a built-in MSO resource name, not an add-in PNG URL.
+  const icons = {
+    btnFloating: 'WindowSwitchWindowsMenuExcel', btnAssistant: 'FileCreateDocumentWorkspace',
+    pulseWrite: 'FileNewBlogPost', pulseModify: 'ReviewTrackChanges', pulseLanguage: 'Translate',
+    btnVision: 'ZoomPrintPreviewExcel', pulseListen: 'AnimationAudio', pulseDocument: 'ViewDocumentMap',
+    btnLayout: 'AutoFormat', btnArt: 'ClipArtInsert', btnSettings: 'ApplicationOptionsDialog'
+  };
+  const actionIcons = {
+    translate: 'Translate', zh2en: 'Translate', en2zh: 'Translate', read: 'AnimationAudio',
+    fix: 'GroupSpelling', concise: 'ClearFormatting', formal: 'FileNew',
+    academic: 'ViewDocumentMap', expand: 'FileNewBlogPost', custom: 'ReviewEditComment'
   };
 
   function resolveActionFromControlId(controlId) {
     const id = String(controlId || 'btnPolish');
+    if (tools[id]) return { type: 'tool', mode: tools[id], autoRun: ['extend','imitate','rewrite','official','casual'].includes(tools[id]) };
+    if (/Vision$/i.test(id)) return { type: 'vision', mode: 'vision' };
     if (/Read$/i.test(id)) return { type: 'read', mode: 'read', autoRun: false };
     if (/Settings$/i.test(id)) return { type: 'settings' };
     if (/TranslateQuick$|Translate$/i.test(id)) return { type: 'rewrite', mode: 'translate', autoRun: true };
@@ -37,12 +42,14 @@
   function showWpsDialog(relativeUrl, title, width, height, isModal) {
     const app = global.WpsAiUtil.getWpsApp();
     const url = global.WpsAiUtil.getBaseUrl() + relativeUrl;
-    if (app && typeof app.ShowDialog === 'function') {
-      app.ShowDialog(url, title, width, height, isModal !== false);
-      return;
-    }
-    if (global.wps && typeof global.wps.ShowDialog === 'function') {
-      global.wps.ShowDialog(url, title, width, height, isModal !== false);
+    const host = typeof app?.ShowDialog === 'function' ? app : global.wps;
+    if (typeof host?.ShowDialog === 'function') {
+      if (isModal === false) {
+        // Non-modal, resizable, independent top-level window (isChildWindow=false).
+        host.ShowDialog(url, title, width, height, false, true, 2, '', 0, false, false, false);
+      } else {
+        host.ShowDialog(url, title, width, height, true);
+      }
       return;
     }
     global.open(url, '_blank', `width=${width},height=${height}`);
@@ -57,52 +64,35 @@
     return true;
   }
 
-  function GetVisible() {
+  function GetVisible(control) {
+    if (control?.Id === "btnLayout") return global.WpsAiUtil.getHostType() !== "wpp";
     return true;
   }
 
   function GetImage(control) {
     const id = control && control.Id ? String(control.Id) : '';
-    if (id.includes('AiMenu')) return ICON_MAP.polish;
+    if (icons[id]) return icons[id];
     const action = resolveActionFromControlId(id);
-    if (action.type === 'settings') return ICON_MAP.settings;
-    return ICON_MAP[action.mode] || ICON_MAP.polish;
+    if (action.type === 'settings') return icons.btnSettings;
+    return actionIcons[action.mode] || icons.pulseModify;
   }
 
   function OnAction(control) {
     const id = control && control.Id ? String(control.Id) : 'btnPolish';
     const action = resolveActionFromControlId(id);
 
+    if (id === 'btnFloating') {
+      global.WpsAiUtil.showPopup().catch(err => alert(err.message));
+      return true;
+    }
+
     if (action.type === 'settings') {
-      showWpsDialog('settings.html', 'AI 改写助手 · 模型与接口设置', 640, 640, true);
+      showWpsDialog('settings.html', 'InkPulse · 模型与接口设置', 660, 660, false);
       return true;
     }
 
-    const captured = global.WpsAiBridge.captureSelection();
-    if (!captured.ok) {
-      alert(captured.message || '请先在文档或 PPT 中选中需要处理的文字');
-      return false;
-    }
-
-    const task = {
-      id: String(Date.now()),
-      mode: action.mode,
-      autoRun: action.autoRun,
-      snapshot: captured,
-      createdAt: Date.now()
-    };
-
-    global.WpsAiUtil.storageSet(STORAGE_KEY_TASK, task);
-
-    if (action.type === 'read') {
-      showWpsDialog(`dialog.html?mode=read&t=${task.id}`, 'AI 朗读', 620, 450, true);
-      return true;
-    }
-
-    const isTrans = global.WpsAiPrompts && global.WpsAiPrompts.isTranslateMode(action.mode);
-    const title = isTrans ? 'AI 翻译对比确认' : 'AI 改写对比确认';
-    const query = `mode=${encodeURIComponent(action.mode)}&auto=${action.autoRun ? '1' : '0'}&t=${task.id}`;
-    showWpsDialog(`dialog.html?${query}`, title, 780, 580, true);
+    const query = 'mode=' + encodeURIComponent(action.mode) + '&auto=' + (action.autoRun ? '1' : '0');
+    showWpsDialog('pulse.html?' + query, 'InkPulse · 随身助手', 620, 710, false);
     return true;
   }
 

@@ -861,3 +861,21 @@ details.advanced-box[open] summary {
   background: var(--surface-muted);
 }
 #readText .current { color: var(--primary-hover); background: #dbeafe; }
+
+.api-profiles { border-color: #c7dcfa; }
+.profile-line { display: flex; align-items: center; gap: 9px; }
+.profile-line > label { min-width: 62px; }
+.profile-line > .input { flex: 1; min-width: 0; }
+.api-profiles .profile-line { margin-bottom: 9px; }
+.api-profiles button[hidden], .api-switch[hidden] { display: none; }
+#removeProfile { color: var(--danger); }
+.api-switch {
+  min-width: 80px;
+  max-width: 175px;
+  font: 12px var(--font-sans);
+  color: var(--primary-hover);
+  background: var(--primary-soft);
+  border: 1px solid #bfdbfe;
+  border-radius: 7px;
+  padding: 4px 6px;
+}

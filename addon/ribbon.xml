@@ -2,32 +2,47 @@
 <customUI xmlns="http://schemas.microsoft.com/office/2009/07/customui" onLoad="OnAddinLoad">
   <ribbon startFromScratch="false">
     <tabs>
-      <tab id="wpsAiRewriterTab" label="AI 改写">
-        <group id="wpsAiQuickGroup" label="快速改写">
-          <button id="btnPolish" label="智能润色" size="large" onAction="OnAction" getImage="GetImage" getEnabled="GetEnabled" />
-          <button id="btnFix" label="语法纠错" size="large" onAction="OnAction" getImage="GetImage" getEnabled="GetEnabled" />
-          <button id="btnConcise" label="精简提炼" size="large" onAction="OnAction" getImage="GetImage" getEnabled="GetEnabled" />
+      <tab id="wpsAiRewriterTab" label="InkPulse">
+        <group id="pulseTools" label="随身助手">
+          <button id="btnFloating" label="全局浮窗" size="large" onAction="OnAction" getImage="GetImage" screentip="打开或找回 Mac 悬浮窗"/>
+          <button id="btnAssistant" label="文档窗口" size="large" onAction="OnAction" getImage="GetImage"/>
+          <menu id="pulseWrite" label="AI 写作" size="large" getImage="GetImage">
+            <button id="btnDraft" label="帮我写" onAction="OnAction"/>
+            <button id="btnExtend" label="续写" onAction="OnAction"/>
+            <button id="btnExpand" label="扩写" onAction="OnAction"/>
+            <button id="btnConcise" label="缩写" onAction="OnAction"/>
+            <button id="btnImitate" label="仿写" onAction="OnAction"/>
+          </menu>
+          <menu id="pulseModify" label="AI 修改" size="large" getImage="GetImage">
+            <button id="btnPolish" label="智能润色" onAction="OnAction"/>
+            <button id="btnFix" label="语法纠错" onAction="OnAction"/>
+            <button id="btnRewrite" label="重写" onAction="OnAction"/>
+            <button id="btnAcademic" label="学术表达" onAction="OnAction"/>
+            <button id="btnOfficial" label="公文表达" onAction="OnAction"/>
+            <button id="btnFormal" label="正式专业" onAction="OnAction"/>
+            <button id="btnCasual" label="口语化" onAction="OnAction"/>
+            <button id="btnCustom" label="自定义指令" onAction="OnAction"/>
+          </menu>
+          <menu id="pulseLanguage" label="AI 翻译" size="large" getImage="GetImage">
+            <button id="btnTranslate" label="智能互译" onAction="OnAction"/>
+            <button id="btnZh2En" label="中译英" onAction="OnAction"/>
+            <button id="btnEn2Zh" label="英译中" onAction="OnAction"/>
+            <button id="btnFullTranslate" label="全文翻译" onAction="OnAction"/>
+          </menu>
+          <button id="btnVision" label="AI 识图" size="large" onAction="OnAction" getImage="GetImage"/>
+          <menu id="pulseListen" label="AI 朗读" size="large" getImage="GetImage">
+            <button id="btnRead" label="选区朗读" onAction="OnAction"/>
+            <button id="btnFullRead" label="全文朗读" onAction="OnAction"/>
+          </menu>
+          <menu id="pulseDocument" label="文档助手" size="large" getImage="GetImage">
+            <button id="btnAsk" label="文档问答" onAction="OnAction"/>
+            <button id="btnSummary" label="全文总结" onAction="OnAction"/>
+          </menu>
+          <button id="btnLayout" label="AI 排版" size="large" onAction="OnAction" getImage="GetImage" getVisible="GetVisible"/>
+          <button id="btnArt" label="AI 生图" size="large" onAction="OnAction" getImage="GetImage"/>
         </group>
-
-        <group id="wpsAiSpeechGroup" label="语音">
-          <button id="btnRead" label="AI 朗读" size="large" onAction="OnAction" getImage="GetImage" getEnabled="GetEnabled" />
-        </group>
-
-        <group id="wpsAiTranslateGroup" label="AI 翻译">
-          <button id="btnTranslate" label="智能互译" size="large" onAction="OnAction" getImage="GetImage" getEnabled="GetEnabled" />
-          <button id="btnZh2En" label="中译英" size="large" onAction="OnAction" getImage="GetImage" getEnabled="GetEnabled" />
-          <button id="btnEn2Zh" label="英译中" size="large" onAction="OnAction" getImage="GetImage" getEnabled="GetEnabled" />
-        </group>
-
-        <group id="wpsAiStyleGroup" label="风格与指令">
-          <button id="btnFormal" label="正式专业" size="large" onAction="OnAction" getImage="GetImage" getEnabled="GetEnabled" />
-          <button id="btnAcademic" label="学术表达" size="large" onAction="OnAction" getImage="GetImage" getEnabled="GetEnabled" />
-          <button id="btnExpand" label="丰富扩写" size="large" onAction="OnAction" getImage="GetImage" getEnabled="GetEnabled" />
-          <button id="btnCustom" label="自定义指令" size="large" onAction="OnAction" getImage="GetImage" getEnabled="GetEnabled" />
-        </group>
-
-        <group id="wpsAiConfigGroup" label="模型设置">
-          <button id="btnSettings" label="接口与密钥" size="large" onAction="OnAction" getImage="GetImage" getEnabled="GetEnabled" />
+        <group id="pulseSettings" label="模型设置">
+          <button id="btnSettings" label="接口与密钥" size="large" onAction="OnAction" getImage="GetImage"/>
         </group>
       </tab>
     </tabs>

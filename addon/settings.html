@@ -25,6 +25,28 @@
         <span id="settingsAlertMsg"></span>
       </div>
 
+      <section class="card api-profiles">
+        <div class="profile-line">
+          <label for="profileSelect"><strong>我的 API</strong></label>
+          <select id="profileSelect" class="input" aria-label="已保存的接口"></select>
+          <button class="btn btn-sm" id="newProfile">＋ 新增接口</button>
+          <button class="btn btn-sm" id="removeProfile" hidden>删除</button>
+        </div>
+        <div class="profile-line">
+          <label for="profileName">接口名称</label>
+          <input id="profileName" class="input" maxlength="48" placeholder="例如：工作账号、个人账号、本地模型">
+        </div>
+        <div id="profileHint" class="form-hint">保存后设为默认。每组分别保存文本和视觉模型、密钥与请求头。</div>
+      </section>
+
+      <details class="advanced-box">
+        <summary>随身助手 · 外观与快捷键</summary>
+        <label for="theme">助手外观</label>
+        <select class="input" id="theme"><option value="system">跟随系统</option><option value="light">浅色</option><option value="dark">深色</option></select>
+        <p>⌥ 空格 呼出或隐藏　·　⌃⌥T 翻译　·　⌃⌥R 润色　·　⌃⌥S 朗读　·　⌃⌥O 截图</p>
+        <div class="form-hint">在 macOS「系统设置 → 键盘 → 键盘快捷键 → 服务」调整实际按键。若与输入法冲突，可为「InkPulse 随身助手」重新绑定。</div>
+      </details>
+
       <!-- First-use interactive checklist -->
       <details id="onboardingBox" class="onboarding-box">
         <summary>
@@ -127,6 +149,31 @@
         </div>
       </section>
 
+      <section class="card" id="vision">
+        <h2 class="card-title">AI 识图 · 视觉模型</h2>
+        <div class="form-group">
+          <label class="form-label" for="visionModel">支持图片输入的模型 ID</label>
+          <input class="input mono" id="visionModel" placeholder="默认使用上方文本模型" />
+          <div class="form-hint">只填模型 ID 可共用上方接口、密钥和请求头。请确认模型支持 Chat Completions 图片输入。</div>
+        </div>
+        <div class="form-group">
+          <label class="form-label" for="visionApiUrl">独立 API URL（可选）</label>
+          <input class="input mono" id="visionApiUrl" type="url" placeholder="留空共用上方接口" />
+          <div class="form-hint">填写独立地址后，请单独指定模型和密钥。清空地址或更换服务来源会清除旧视觉密钥。</div>
+        </div>
+        <div class="form-group">
+          <label class="form-label" for="visionApiKey">独立 API Key</label>
+          <input class="input mono" id="visionApiKey" type="password" autocomplete="off" />
+          <label><input id="clearVisionApiKey" type="checkbox" /> 清除已保存的视觉密钥</label>
+        </div>
+      </section>
+
+      <section class="card">
+        <h2 class="card-title">AI 生图</h2>
+        <label class="form-label" for="imageModel">图片模型 ID</label>
+        <input class="input mono" id="imageModel" placeholder="gpt-image-2">
+        <div class="form-hint">使用本组 API 地址和密钥，需支持 /images/generations 和 b64_json。可为生图新增独立接口，仅点击生成时调用。</div>
+      </section>
       <details class="advanced-box">
         <summary>高级参数与提示词设置</summary>
 
@@ -190,7 +237,7 @@
       </div>
       <div class="footer-right">
         <button id="btnClose" class="btn" type="button">关闭</button>
-        <button id="btnSave" class="btn btn-primary" type="button">保存设置</button>
+        <button id="btnSave" class="btn btn-primary" type="button">保存并启用</button>
       </div>
     </footer>
   </div>

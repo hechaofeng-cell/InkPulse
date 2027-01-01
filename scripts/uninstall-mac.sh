@@ -16,6 +16,11 @@ done
 
 NODE_BIN="$(command -v node || true)"
 
+APP="$HOME/Applications/InkPulse.app"
+if [[ -d "$APP" && "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$APP/Contents/Info.plist" 2>/dev/null || true)" == com.inkpulse.assistant ]]; then
+  mv "$APP" "$HOME/.Trash/InkPulse-$(date +%s).app"
+fi
+
 # 1. 停止并移除 LaunchAgent
 if [[ -f "$PLIST_PATH" ]]; then
   UID_NUM="$(id -u)"
