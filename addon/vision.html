@@ -7,6 +7,7 @@
   <link rel="stylesheet" href="css/app.css">
   <link rel="stylesheet" href="css/vision.css">
   <script defer src="js/util.js"></script>
+  <script defer src="js/equations.js"></script>
   <script defer src="js/wps-bridge.js"></script>
   <script defer src="js/formula.js"></script>
   <script defer src="vendor/mathjax/tex-svg.js"></script>
@@ -45,7 +46,7 @@
       </div>
     </section>
     <section>
-      <div class="bar"><label for="result"><strong>识别结果</strong></label><span id="format"></span></div>
+      <div class="bar"><label for="result"><strong>识别结果</strong></label><span id="format"></span><button class="btn" id="editSource" hidden>编辑源码</button></div>
       <textarea id="result" spellcheck="false" placeholder="识别后可在这里校对、编辑内容"></textarea>
       <div id="preview" aria-label="公式预览" hidden></div>
     </section>
@@ -54,7 +55,7 @@
     <div class="profile-line"><select id="apiSwitch" class="api-switch" aria-label="识图接口" title="仅切换本窗口的接口" hidden></select><div id="destination"></div></div>
     <div class="bar">
       <span id="status" role="status"></span>
-      <button class="btn" id="copyFormula" hidden>复制公式图片</button>
+      <button class="btn btn-primary" id="copyFormula" title="复制为 WPS 可编辑公式" hidden>复制可编辑公式</button>
       <button class="btn" id="copy" disabled>复制</button>
       <button class="btn" id="insert" hidden disabled>插入文档</button>
       <button class="btn btn-primary" id="run" disabled>开始识别</button>

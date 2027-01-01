@@ -40,3 +40,4 @@ body.embedded { --primary:#117460; --primary-soft:#e2f3ec; --primary-hover:#0959
 .embedded.dark{--primary:#83d5b9;--primary-soft:#23463d;--text:#e4efea;--border:#35443f;--surface:#202726;--surface-muted:#262f2d;--text-secondary:#c0d4cd;--text-muted:#9db5ae;--primary-hover:#b7e8d7;background:#191e1e;color:var(--text);color-scheme:dark}
 .embedded.dark section,.embedded.dark footer,.embedded.dark textarea{background:var(--surface)}
 .embedded.dark .btn-primary{color:#0c3228}
+#result[hidden] + #preview { flex: 1; max-height: none; border: none; margin-block: auto; align-content: center; }

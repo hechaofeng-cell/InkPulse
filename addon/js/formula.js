@@ -26,8 +26,15 @@
     return parts;
   }
 
+  // MathJax rejects \tag inside aligned. Typeset labels inline so the
+  // exported SVG stays tightly cropped, while leaving the OCR source intact.
+  function displaySource(source) {
+    return source.replace(/\\tag(\*?)\s*\{([^{}]*)\}/g, (_, star, label) =>
+      '\\qquad ' + (star ? '{' + label + '}' : '(' + label + ')'));
+  }
+
   function render(formula) {
-    const node = global.MathJax.tex2svg(formula, { display: true });
+    const node = global.MathJax.tex2svg(displaySource(formula), { display: true });
     const svg = node.querySelector('svg');
     if (!svg || node.querySelector('[data-mjx-error], [data-mml-node="merror"], [fill="red"], a, image, foreignObject')) {
       throw new Error('公式无法排版，请检查 LaTeX 源码。');
@@ -56,7 +63,7 @@
     return { png: canvas.toDataURL('image/png'), width, height };
   }
 
-  const api = { splitResult, render, rasterize };
+  const api = { splitResult, displaySource, render, rasterize };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else global.InkFormula = api;
 })(typeof window !== 'undefined' ? window : globalThis);

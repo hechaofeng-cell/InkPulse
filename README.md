@@ -4,12 +4,12 @@
 
 [![Platform: macOS](https://img.shields.io/badge/Platform-macOS-111827?logo=apple)](https://github.com/hechaofeng-cell/InkPulse)
 [![Node.js >= 18](https://img.shields.io/badge/Node.js-%3E%3D18-339933?logo=node.js&logoColor=white)](https://nodejs.org/)
-[![Dependencies: Zero](https://img.shields.io/badge/Dependencies-Zero-0ea5e9)](./package.json)
+[![npm dependencies: Zero](https://img.shields.io/badge/Dependencies-Zero-0ea5e9)](./package.json)
 [![License: MIT](https://img.shields.io/badge/License-MIT-f59e0b)](./LICENSE)
 
 ---
 
-[开发随记 · 按下 ⌥ 空格以后，我想看到什么？](docs/notes/2027-01-01-inkpulse.md)　·　[查看 v1.3.0 更新和升级步骤](CHANGELOG.md#130---2027-01-01)
+[开发随记 · 按下 ⌥ 空格以后，我想看到什么？](docs/notes/2027-01-01-inkpulse.md)　·　[查看最新更新和升级步骤](CHANGELOG.md#未发布)
 
 ## 为什么做这个项目？
 
@@ -64,7 +64,10 @@
 1. 在「InkPulse → 接口与密钥 → AI 识图」配置支持 OpenAI Chat Completions 图片输入的模型。留空会沿用文本模型。只填模型 ID 会沿用文本接口和凭据。使用独立 API URL 时请填写视觉模型 ID 和对应密钥，独立接口不继承文本请求头。
 2. 点击「InkPulse → AI 识图」，选择图片、拖入文件、按 ⌘V 粘贴或点击「区域截图」。支持 PNG、JPEG、WebP，单张最大 8 MB。窗口遮挡目标时可先用 ⇧⌃⌘4 截图到剪贴板。
 3. 选择图文、文字、公式、表格、翻译或解析。核对窗口底部的服务地址和模型，点击「开始识别」才会发送图片。截图临时文件在读取后删除。使用外部模型前请确认图片适合分享。
-4. 校对后复制结果，或在 WPS 文字光标处、选区末尾插入。演示中需要先选中有文字的文本框或文字，才能插入下方。表格模式输出制表符分隔的文本。公式由本地 [MathJax 3.2.2](addon/vendor/mathjax/LICENSE) 排版。WPS 文字正文中以嵌入图片插入公式，图文模式保留可编辑正文。单个公式可复制为图片，公式模式也可复制 LaTeX。演示中请粘贴公式图片。识图窗口允许切回 WPS 继续编辑，同一文档内按点击插入时的位置写入。全局识图窗口可切换置顶。
+4. 校对后复制结果，或在 WPS 文字光标处、选区末尾插入。演示中需要先选中有文字的文本框或文字，才能插入下方。表格模式输出制表符分隔的文本。公式由本地 [MathJax 3.2.2](addon/vendor/mathjax/LICENSE) 排版。图文模式插入时保留可编辑正文，公式以图片嵌入。公式模式下点击「复制可编辑公式」或在预览页按 ⌘C，再到 WPS 文字的 DOCX 正文按 ⌘V，即可点进公式修改。需要修改或复制 LaTeX 时，点击「编辑源码」。可编辑公式目前仅在 Mac 版 WPS 文字中验证。识图窗口允许切回 WPS 继续编辑，同一文档内按点击插入时的位置写入。全局识图窗口可切换置顶。
+
+仅此功能需要本机 Pandoc 3（可用 `brew install pandoc` 安装）和已打开文字文档的 Mac 版 WPS。InkPulse 使用本地 Pandoc 生成含 Office Math（OMML）的临时 DOCX，交给 WPS 在后台复制公式后关闭并清理文件。直接插入也会更新剪贴板。全局浮窗需要 WPS 加载项在线，若提示未连接，请在 WPS 文字里打开「InkPulse → 文档窗口」并保持打开。其他编辑器对 WPS 剪贴板格式的支持可能不同。
+
 
 全局截图可从 macOS「服务 → WPS AI 截图识别」启动，默认尝试绑定 ⌃⌥O。若快捷键未生效，在「系统设置 → 键盘 → 键盘快捷键 → 服务」手动绑定。若截图被拒绝，请根据系统提示授予屏幕录制权限，或改用粘贴。升级请执行 `npm run install-mac` 并完全退出、重开 WPS。
 

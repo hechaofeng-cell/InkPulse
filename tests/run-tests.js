@@ -355,6 +355,69 @@ async function run() {
     assert.strictEqual(Bridge.toWpsWriteText('改写一\n改写二'), '改写一\r改写二');
   });
 
+  await test('Vision lays out numbered OCR rows and copies separate equations together', () => {
+    const { displaySource, splitResult } = require('../addon/js/formula');
+    const rows = '\\begin{aligned}a&=b\\tag{1}\\\\c&=d\\tag{2}\\end{aligned}';
+    assert.strictEqual(displaySource(rows),
+      '\\begin{aligned}a&=b\\qquad (1)\\\\c&=d\\qquad (2)\\end{aligned}');
+    assert.strictEqual(displaySource('x\\tag*{A}'), 'x\\qquad {A}');
+    const parts = splitResult('$$a$$\n$$b$$', 'formula').filter(p => p.formula);
+    assert.deepStrictEqual(parts.map(p => p.formula), ['a', 'b']);
+  });
+
+  await test('Equation relay requires a live Writer and matching copy confirmation', async () => {
+    const { equationRelay, makeEquationDoc } = require('../server/equations');
+    const { EventEmitter } = require('events');
+    const relay = equationRelay((res, code, body) => {
+      Object.assign(res, {code, body});
+      res.emit('close');
+    });
+    const writer = new EventEmitter();
+    const popup = new EventEmitter();
+    relay.copy(popup, 'doc');
+    assert.strictEqual(popup.code, 409);
+    relay.listen(writer);
+    relay.copy(popup, 'doc');
+    assert.strictEqual(writer.body.docx, 'doc');
+    relay.finish('wrong-id', true);
+    assert.strictEqual(popup.code, 409);
+    relay.finish(writer.body.id, true);
+    assert.deepStrictEqual(popup.body, {copied: true});
+    relay.listen(writer);
+    relay.copy(popup, 'doc');
+    relay.finish(writer.body.id, false);
+    assert.strictEqual(popup.code, 409);
+    await assert.rejects(makeEquationDoc(['']), /完整公式/);
+    await assert.rejects(makeEquationDoc(Array(31).fill('a')), /完整公式/);
+  });
+
+  await test('Writer copies only the temporary equation range and cleans up on failure', async () => {
+    const ops = [];
+    const doc = {
+      Name: 'inkpulse-test.docx', Content: { End: 12 },
+      Range(a, b) { return { Copy() { ops.push([a, b]); } }; },
+      Close(save) { ops.push(['close', save]); }
+    };
+    const window = {
+      WpsAiUtil: {
+        getHostType: () => 'wps',
+        getWpsApp: () => ({ Documents: { Open: () => doc } }),
+        apiFetch: async () => ({ ok: true, json: async () => ({docx: 'UEs='}) })
+      },
+      wps: { Env: { GetTempPath: () => '/tmp' }, FileSystem: {
+        writeAsBinaryString: (file, data) => ops.push(data),
+        Remove: file => ops.push(file)
+      } }
+    };
+    require('vm').runInNewContext(fs.readFileSync(path.join(__dirname, '../addon/js/equations.js'), 'utf8'),
+      {window, crypto: {randomUUID: () => 'test'}, atob});
+    await window.InkEquations.copy(['x']);
+    assert.deepStrictEqual(ops, ['PK', [0, 11], ['close', 0], '/tmp/inkpulse-test.docx']);
+    doc.Content.End = 1;
+    await assert.rejects(window.InkEquations.copy(['x']), /无法复制/);
+    assert.deepStrictEqual(ops.slice(-2), [['close', 0], '/tmp/inkpulse-test.docx']);
+  });
+
   await test('Vision separates mixed math, embeds pictures and rejects stale write targets', () => {
     const { splitResult } = require('../addon/js/formula');
     const eq = String.raw`\begin{aligned}a&=b\\c&=d\end{aligned}`;

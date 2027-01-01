@@ -18,6 +18,7 @@ const {
 } = require('./config-store');
 const { fetchModels, streamRewrite, testConnection } = require('./llm-proxy');
 
+const { makeEquationDoc, equationRelay } = require('./equations');
 const { prepareFormulaImages, visionMessages, visionConfig, captureRegion } = require('./vision');
 const { generatePicture } = require('./images');
 const { serveSpeech } = require('./speech');
@@ -327,6 +328,7 @@ function createServer(options = {}) {
   }
 
   const quickSessions = createQuickSessionStore();
+  const equations = equationRelay(sendJson);
   let activeRequests = 0;
   let lastActivityAt = Date.now();
 
@@ -493,6 +495,19 @@ function createServer(options = {}) {
       if (pathname === '/api/speech' && req.method === 'POST') {
         await serveSpeech(res, await readJsonBody(req), sendJson);
         return;
+      }
+
+      if (pathname === '/api/vision/equations' && req.method === 'POST') {
+        const body = await readJsonBody(req);
+        if (body.action === 'listen') return equations.listen(res);
+        if (body.action === 'finish') {
+          equations.finish(body.id, body.copied);
+          return sendJson(res, 200, {});
+        }
+        const docx = await makeEquationDoc(body.formulas);
+        if (res.destroyed) return;
+        if (body.action === 'copy') return equations.copy(res, docx);
+        return sendJson(res, 200, { docx });
       }
 
       if (pathname === '/api/vision/formulas' && req.method === 'POST') {
